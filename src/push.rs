@@ -110,9 +110,8 @@ pub fn render_nvforever(s: &NvState, t: f32, flash: Option<Flash>, now: Instant)
     if s.max_ap > 0.0 {
         bar(&mut out, &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"], s.ap / s.max_ap, s.hud_color);
     }
-    if s.rads >= 1.0 {
-        bar(&mut out, &["A", "S", "D", "F", "G", "H", "J", "K", "L"], s.rads / s.max_rads, RAD);
-    }
+    // always shown (dim when clean), so you can see the meter is there
+    bar(&mut out, &["A", "S", "D", "F", "G", "H", "J", "K", "L"], s.rads / s.max_rads, RAD);
     let hud = if s.pipboy_open { mix(mix([0, 0, 0], s.hud_color, 0.3), s.hud_color, pulse(2.5)) } else { s.hud_color };
     for id in ["Esc", "Minus", "Equal", "Backspace"] {
         if let Some(k) = crate::protocol::key_by_id(id) {

@@ -69,9 +69,23 @@ fn of(line: &str) -> Option<(f32, f32)> {
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
+/// "[255, 182, 66]" after `key`.
+fn rgb_after(line: &str, key: &str) -> Option<[u8; 3]> {
+    let rest = &line[line.find(key)? + key.len()..];
+    let inner = rest.trim_start().strip_prefix('[')?.split(']').next()?;
+    let v: Vec<u8> = inner.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    (v.len() == 3).then(|| [v[0], v[1], v[2]])
+}
+
 /// Applies one log line; true if it changed something.
 pub fn apply(s: &mut NvState, line: &str) -> bool {
-    if let Some(i) = line.find("hud: bars health ") {
+    if line.contains("interface colours: HUD ") {
+        // logged whenever the HUD or Pip-Boy colour setting changes
+        if let Some(c) = rgb_after(line, "interface colours: HUD ") {
+            s.hud_color = c;
+            return true;
+        }
+    } else if let Some(i) = line.find("hud: bars health ") {
         if let Some((hp, max)) = of(&line[i..]) {
             s.hp = hp;
             s.max_hp = max;
@@ -94,7 +108,7 @@ pub fn apply(s: &mut NvState, line: &str) -> bool {
     } else if line.contains("vats mode: off (") {
         s.in_vats = false;
         return true;
-    } else if line.contains("pipboy: up") {
+    } else if line.contains("pipboy: up") || line.contains("pipboy: raised") {
         s.pipboy_open = true;
         return true;
     } else if line.trim_end().ends_with("pipboy: down") {
@@ -151,7 +165,8 @@ pub fn watch_in_helper() {
 fn follow(path: &Path, pid: i32, home: &Path) {
     let Ok(mut f) = std::fs::File::open(path) else { return };
     let colour = std::fs::read_to_string(home.join("NVForever.ini")).map(|t| hud_colour(&t)).unwrap_or(AMBER);
-    let mut s = NvState { hp: 0.0, max_hp: 0.0, ap: 0.0, max_ap: 0.0, rads: 0.0, max_rads: 1000.0, in_vats: false,
+    // NVForever only logs a bar when it changes, so both start full until it does
+    let mut s = NvState { hp: 1.0, max_hp: 1.0, ap: 1.0, max_ap: 1.0, rads: 0.0, max_rads: 1000.0, in_vats: false,
                           pipboy_open: false, dead: false, hud_color: colour };
     let sender = crate::overlay::Sender::new("NVForever");
     let start = Instant::now();
@@ -234,6 +249,13 @@ mod tests {
         assert!(!s.dead);
         assert!(!apply(&mut s, "2026  INFO nvf_play::radiation: radiation: water Goodsprings takes 5 health (1 hit(s) in all)"));
         assert!(!apply(&mut s, "2026  INFO something else entirely"));
+    }
+
+    #[test]
+    fn colour_changes_from_the_log() {
+        let mut s = fresh();
+        assert!(apply(&mut s, "2026  INFO nvf_play::ui_colour: interface colours: HUD [26, 255, 128], Pip-Boy [255, 182, 66]"));
+        assert_eq!(s.hud_color, [26, 255, 128]);
     }
 
     #[test]
