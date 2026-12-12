@@ -1945,7 +1945,7 @@ impl App {
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
             help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
-                she's with you, your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
+                she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
                 to bio4.exe on the Game tab to switch to it while you play.");
             status_line(ui, last("re4.log", "Not seen yet"));
         });

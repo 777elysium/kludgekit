@@ -445,7 +445,7 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                 let n = |i: usize, d: i64| words.get(i).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
                 let s = crate::re4::State {
                     hp: n(2, 1200) as i16, hp_max: n(3, 1200) as i16,
-                    ashley: (words.len() > 5).then(|| (n(4, 0) as i16, n(5, 1) as i16)), character: 0, pesetas: 0,
+                    ashley: (words.len() > 5).then(|| (n(4, 0) as i16, n(5, 1) as i16)), character: 0, pesetas: 0, weapon: None,
                 };
                 let layer = crate::re4::render(Some(&s), 0.0, None, std::time::Instant::now(), true);
                 for k in protocol::layout() {

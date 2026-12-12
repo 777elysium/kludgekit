@@ -236,9 +236,11 @@ you start it. KludgeKit never launches it:
 | Q–P | Ashley's health, while she's with you |
 | Space | Leon's health colour |
 | Esc, -, =, Backspace | who you're playing: Leon blue, Ashley orange, Ada red, HUNK grey, Krauser olive, Wesker gold |
+| R | reloading: blinks green after a reload, pulses amber when the magazine is low (a quarter or less), blinks red when it's empty; otherwise it's part of Ashley's bar |
 
 The board flashes red when you're hurt and green when you heal, and pulses red when you die. On
-the title screen and in menus the keyboard shows your profile as usual. Link a profile to `bio4.exe`
+the title screen and in menus the keyboard shows your profile as usual. KludgeKit learns each
+weapon's full magazine from what it holds (full when you first draw it and after each reload). Link a profile to `bio4.exe`
 on the Game tab to switch to it while you play.
 
 The game data is read from the game's memory, like Ship of Harkinian above, so it needs

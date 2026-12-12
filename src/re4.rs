@@ -22,6 +22,11 @@ const PL_CODE: &str = "A1 ?? ?? ?? ?? D8 CC D8 C9 D8 CA D9 5D ?? D9 45 ??";
 /// … `mov edx, [pAS]`: Ashley's object, null when she isn't with you; address at +6.
 const AS_CODE: &str = "A8 02 74 16 8B 15";
 
+/// `cmp byte [ecx+4FC0h], 10h; je …; mov ecx, ItemMgr` (re4_tweaks: "ItemMgr"); the item
+/// manager object's address is at +0xE. Its +0xC is the equipped weapon (a cItem: id at +0,
+/// rounds loaded × 8 at +8).
+const ITEMS_CODE: &str = "80 B9 C0 4F 00 00 10 0F 84 ?? ?? ?? ?? B9";
+
 /// Where the read starts inside GLOBAL_WK, and how much.
 const READ_AT: u64 = 0x4FA0;
 const READ_LEN: usize = 0x30;
@@ -112,6 +117,8 @@ pub struct Pointers {
     pub global: u64,
     pub player: Option<u64>,
     pub ashley: Option<u64>,
+    /// the item manager object itself (not a pointer to it)
+    pub items: Option<u64>,
 }
 
 fn u32_at(mem: &Mem, addr: u64) -> Result<u32, Error> {
@@ -137,6 +144,7 @@ pub fn locate(mem: &Mem) -> Result<Option<Pointers>, Error> {
         global,
         player: pointer_in(mem, &regions, PL_CODE, 1)?,
         ashley: pointer_in(mem, &regions, AS_CODE, 6)?,
+        items: pointer_in(mem, &regions, ITEMS_CODE, 0xE)?,
     }))
 }
 
@@ -149,6 +157,8 @@ pub struct State {
     /// 0 Leon, 1 Ashley, 2 Ada, 3 HUNK, 4 Krauser, 5 Wesker, 6 Leon with Ashley
     pub character: u8,
     pub pesetas: i32,
+    /// The equipped weapon: item id and rounds in it.
+    pub weapon: Option<(u16, u16)>,
 }
 
 /// GLOBAL_WK bytes from READ_AT: pesetas +0x08, player health +0x14/+0x16, Ashley's +0x18/+0x1A,
@@ -167,7 +177,7 @@ pub fn parse(b: &[u8], ashley_here: bool) -> Option<State> {
     }
     let ashley = (ashley_here && (1..=20000).contains(&sub_max) && (0..=sub_max).contains(&sub) && matches!(character, 0 | 6))
         .then_some((sub, sub_max));
-    Some(State { hp, hp_max, ashley, character, pesetas })
+    Some(State { hp, hp_max, ashley, character, pesetas, weapon: None })
 }
 
 /// An object pointer that points at a live object (its first word is a vtable address).
@@ -194,7 +204,69 @@ pub fn read(mem: &Mem, p: &Pointers) -> Result<Option<State>, Error> {
         return Ok(None);
     }
     let ashley = live(mem, p.ashley)?.unwrap_or(false);
-    Ok(parse(&b, ashley))
+    let mut s = parse(&b, ashley);
+    if let (Some(st), Some(items)) = (s.as_mut(), p.items) {
+        st.weapon = weapon(mem, items);
+    }
+    Ok(s)
+}
+
+/// The equipped weapon (id, rounds loaded), or None with nothing (or the knife) in hand.
+fn weapon(mem: &Mem, items: u64) -> Option<(u16, u16)> {
+    let item = u32_at(mem, items + 0xC).ok()? as u64;
+    if item < 0x10000 {
+        return None;
+    }
+    let mut b = [0u8; 10];
+    mem.read(item, &mut b).ok()?;
+    let id = u16::from_le_bytes([b[0], b[1]]);
+    let loaded = u16::from_le_bytes([b[8], b[9]]) >> 3;
+    (id < 0x200).then_some((id, loaded))
+}
+
+/// The magazine of the weapon in hand, as the keyboard shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mag {
+    pub loaded: u16,
+    /// the most seen in this weapon (full after a reload)
+    pub full: u16,
+    pub reloaded: Option<Instant>,
+}
+
+impl Mag {
+    pub fn low(&self) -> bool {
+        self.full >= 2 && self.loaded > 0 && self.loaded * 4 <= self.full.max(4)
+    }
+    pub fn empty(&self) -> bool {
+        self.full >= 2 && self.loaded == 0
+    }
+}
+
+/// Learns each weapon's full magazine from what it holds (weapons are full when you first draw
+/// them, and after every reload); a rise in the same weapon is a reload.
+#[derive(Default)]
+pub struct Magazines {
+    full: std::collections::HashMap<u16, u16>,
+    last: Option<(u16, u16)>,
+    reloaded: Option<Instant>,
+}
+
+impl Magazines {
+    pub fn update(&mut self, weapon: Option<(u16, u16)>, now: Instant) -> Option<Mag> {
+        let Some((id, loaded)) = weapon else {
+            self.last = None;
+            return None;
+        };
+        let full = self.full.entry(id).or_insert(0);
+        *full = (*full).max(loaded);
+        match self.last {
+            Some((lid, prev)) if lid == id && loaded > prev => self.reloaded = Some(now),
+            Some((lid, _)) if lid != id => self.reloaded = None,
+            _ => {}
+        }
+        self.last = Some((id, loaded));
+        Some(Mag { loaded, full: *full, reloaded: self.reloaded })
+    }
 }
 
 const FINE: [u8; 3] = [0, 220, 60];
@@ -230,6 +302,12 @@ fn dim(c: [u8; 3]) -> [u8; 3] {
 
 /// `fell`: health went from above zero to zero while watched.
 pub fn render(s: Option<&State>, t: f32, flash: Option<Flash>, now: Instant, fell: bool) -> Vec<Entry> {
+    render_with(s, None, t, flash, now, fell)
+}
+
+/// R is the reload key: green blink after a reload, amber pulse when the magazine is low, red
+/// blink when it's empty. Otherwise R shows what it would (Ashley's bar, or nothing).
+pub fn render_with(s: Option<&State>, mag: Option<&Mag>, t: f32, flash: Option<Flash>, now: Instant, fell: bool) -> Vec<Entry> {
     let Some(s) = s else { return Vec::new() };
     if s.hp == 0 && !fell {
         return Vec::new();
@@ -266,6 +344,16 @@ pub fn render(s: Option<&State>, t: f32, flash: Option<Flash>, now: Instant, fel
         bar(&["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"], hp, max);
     }
     put("Space", c, 0.95);
+    if let Some(m) = mag {
+        let since = m.reloaded.map(|r| now.saturating_duration_since(r).as_secs_f32()).unwrap_or(f32::MAX);
+        if since < 0.6 {
+            put("R", [0, 255, 80], 1.0 - since / 0.6 * 0.6);
+        } else if m.empty() {
+            put("R", if (t * 3.0).fract() < 0.5 { [255, 0, 0] } else { [40, 0, 0] }, 1.0);
+        } else if m.low() {
+            put("R", mix([60, 30, 0], [255, 150, 0], pulse(5.0)), 1.0);
+        }
+    }
     let who = character_colour(s.character);
     for id in ["Esc", "Minus", "Equal", "Backspace"] {
         put(id, who, 0.95);
@@ -335,6 +423,7 @@ fn follow(mem: Mem) {
     let mut next_look = Instant::now();
     let mut said_missing = false;
     let mut last: Option<State> = None;
+    let mut mags = Magazines::default();
     let mut flash: Option<Flash> = None;
     let mut sent: Option<(Vec<Entry>, Instant)> = None;
     let mut alive = false;
@@ -377,7 +466,8 @@ fn follow(mem: Mem) {
         }
         let fell = alive && state.as_ref().map(|s| s.hp == 0).unwrap_or(false);
         last = state.clone();
-        let layer = render(state.as_ref(), start.elapsed().as_secs_f32(), flash, now, fell);
+        let mag = mags.update(state.as_ref().and_then(|s| s.weapon), now);
+        let layer = render_with(state.as_ref(), mag.as_ref(), start.elapsed().as_secs_f32(), flash, now, fell);
         let changed = sent.as_ref().map(|(l, _)| l != &layer).unwrap_or(true);
         let stale = sent.as_ref().map(|(_, t)| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
         if (changed || stale) && (!layer.is_empty() || sent.as_ref().map(|(l, _)| !l.is_empty()).unwrap_or(false)) {
@@ -442,14 +532,14 @@ pub fn doctor() -> i32 {
             let what = m.iter().find(|(x, _, _)| x.start <= r.start && r.start < x.end).map(|(_, p, path)| format!("{} {}", p, path)).unwrap_or_default();
             println!("    {:#x}-{:#x} {}", r.start, r.end, what);
         }
-        for (name, code) in [("game data", PG_CODE), ("player", PL_CODE), ("Ashley", AS_CODE)] {
+        for (name, code) in [("game data", PG_CODE), ("player", PL_CODE), ("Ashley", AS_CODE), ("items", ITEMS_CODE)] {
             let hits = scan(&mem, &regions, &pattern(code));
             println!("  {} code: {} match(es) {:x?}", name, hits.len(), hits.iter().take(4).collect::<Vec<_>>());
         }
         match locate(&mem) {
             Ok(Some(p)) => {
-                println!("  pointers: game data {:#x}, player {:?}, Ashley {:?}", p.global, p.player.map(|x| format!("{:#x}", x)),
-                    p.ashley.map(|x| format!("{:#x}", x)));
+                println!("  pointers: game data {:#x}, player {:?}, Ashley {:?}, items {:?}", p.global, p.player.map(|x| format!("{:#x}", x)),
+                    p.ashley.map(|x| format!("{:#x}", x)), p.items.map(|x| format!("{:#x}", x)));
                 println!("  in play: {:?}   Ashley with you: {:?}", live(&mem, p.player), live(&mem, p.ashley));
                 if let Ok(g) = u32_at(&mem, p.global) {
                     let mut b = [0u8; READ_LEN];
@@ -459,8 +549,8 @@ pub fn doctor() -> i32 {
                     }
                 }
                 match read(&mem, &p) {
-                    Ok(Some(s)) => println!("  reads: health {}/{}, Ashley {:?}, character {}, {} pesetas - the keys should show it",
-                        s.hp, s.hp_max, s.ashley, s.character, s.pesetas),
+                    Ok(Some(s)) => println!("  reads: health {}/{}, Ashley {:?}, character {}, {} pesetas, weapon (id, rounds) {:?} - \
+                        the keys should show it", s.hp, s.hp_max, s.ashley, s.character, s.pesetas, s.weapon),
                     Ok(None) => println!("  reads: nothing (not in play? load a save and stand in the game)"),
                     Err(e) => println!("  read failed: {:?}", e),
                 }
@@ -485,6 +575,36 @@ mod tests {
         b[0x1A..0x1C].copy_from_slice(&sub_max.to_le_bytes());
         b[0x28] = who;
         b
+    }
+
+    #[test]
+    fn reload_key() {
+        let t0 = Instant::now();
+        let mut m = Magazines::default();
+        let full = m.update(Some((35, 10)), t0).unwrap(); // a handgun, full
+        assert!(!full.low() && !full.empty() && full.reloaded.is_none());
+        let low = m.update(Some((35, 2)), t0).unwrap();
+        assert!(low.low());
+        let empty = m.update(Some((35, 0)), t0).unwrap();
+        assert!(empty.empty() && !empty.low());
+        let t1 = t0 + Duration::from_secs(1);
+        let back = m.update(Some((35, 10)), t1).unwrap();
+        assert_eq!(back.reloaded, Some(t1));
+        // switching weapons isn't a reload; one-shot weapons never warn
+        assert_eq!(m.update(Some((44, 6)), t1).unwrap().reloaded, None);
+        assert!(!m.update(Some((23, 1)), t1).unwrap().low());
+        assert!(!m.update(Some((23, 0)), t1).unwrap().empty());
+        assert_eq!(m.update(None, t1), None);
+        // R shows it, over Ashley's bar
+        let s = parse(&block(1200, 1200, 800, 800, 0), true).unwrap();
+        let r = crate::protocol::key_by_id("R").unwrap().led;
+        let at = |l: &Vec<Entry>| l.iter().rev().find(|e| e.0 == r).map(|e| e.1);
+        let plain = render_with(Some(&s), Some(&full), 0.0, None, t1, false);
+        assert_eq!(at(&plain), Some(FINE));
+        let warn = render_with(Some(&s), Some(&empty), 0.0, None, t1, false);
+        assert_eq!(at(&warn), Some([255, 0, 0]));
+        let reload = render_with(Some(&s), Some(&back), 0.0, None, t1, false);
+        assert_eq!(at(&reload), Some([0, 255, 80]));
     }
 
     #[test]
