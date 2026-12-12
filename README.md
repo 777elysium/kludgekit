@@ -256,15 +256,34 @@ addresses. `kludgekit re4 doctor` checks each step while the game runs;
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
 in `src/overlay.rs`).
 
-## Online games
+## Online games and anti-cheat
 
-KludgeKit only ever reads the memory of an explicit list of offline single-player games
-(`bio4.exe`, `soh.elf`, `soh.appimage`, `soh`). The check sits in front of every memory and
-memory-map read, so any other program, online games with anti-cheat like Path of Exile 2
-included, is refused before anything is opened. For those games KludgeKit reads nothing from the
-game at all: set up a profile yourself with reactive keys (Flask timers on your flask keys, Hold
-spotlight on modifiers, Heatmap on skills) and link it to the game's program on the Game tab (for
-Path of Exile 2 on Steam, `PathOfExileSteam.exe`) so it switches on while the game runs.
+KludgeKit gets game data in only two ways, and keeps them apart:
+
+1. **The game sends it** (safe in any game). Counter-Strike 2 and Dota 2 have Valve's official
+   game state integration: the game POSTs its state to an address named in a
+   `gamestate_integration_*.cfg` file. **Settings → Game data → Counter-Strike 2 and Dota 2 → Set up**
+   (or `kludgekit gsi setup`) writes `gamestate_integration_kludgekit.cfg` into each installed
+   game's cfg folder, pointing at `127.0.0.1:47664` with a token only this install knows; KludgeKit
+   listens on this computer only and ignores posts without the token. Restart the game afterwards;
+   Dota 2 also needs `-gamestateintegration` in its Steam launch options.
+   - CS2: health on 1–0, armour on Q–P, R pulses amber on a low magazine and blinks red when it's
+     empty, a planted bomb pulses on the bottom row, the board goes white while you're flashed and
+     flickers orange while burning. Only your own player, nothing in menus or while spectating.
+   - Dota 2: health on 1–0, mana on the Z row, abilities on Q W E D F (R the ultimate): teal when
+     ready, dark red on cooldown; the board pulses dim red while you're dead.
+   Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it
+   its state).
+2. **Reading memory, only for a fixed list of offline single-player games**: `bio4.exe`,
+   `soh.elf`, `soh.appimage` and `soh`, built into the program. The check sits in front of every
+   memory and memory-map read, so any other program is refused before anything is opened, and
+   there are no custom addresses or settings that could point it at another game.
+
+Online games with neither (Path of Exile 2, for example) get nothing read from them at all. Set up
+a profile yourself with reactive keys (Flask timers on your flask keys, Hold spotlight on
+modifiers, Heatmap on skills), which only use your keyboard's own key reports, and link it to the
+game's program on the Game tab (for Path of Exile 2 on Steam, `PathOfExileSteam.exe`) so it
+switches on while the game runs.
 
 ## Applying
 

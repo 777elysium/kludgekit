@@ -38,6 +38,7 @@ Usage:
   kludgekit soh launch GAME [ARGS]    start Ship of Harkinian and show hearts, magic and rupees
   kludgekit soh watch                read a Ship of Harkinian that's already running (needs permission)
   kludgekit soh doctor               check each step and say where reading the game stops
+  kludgekit gsi setup                tell Counter-Strike 2 and Dota 2 to send their game state to KludgeKit
   kludgekit re4 watch                show Resident Evil 4 (bio4.exe) health from the running game (the helper does this by itself)
   kludgekit re4 doctor               check each step of reading Resident Evil 4
   kludgekit re4 preview HP MAX [ASHLEY_HP ASHLEY_MAX]   print the keys for a health value
@@ -437,6 +438,23 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                 Err(e) => fail(e),
             },
             _ => fail("use: kludgekit soh launch /path/to/soh.appimage | kludgekit soh watch | kludgekit soh shortcut /path/to/soh.appimage".into()),
+        },
+        "gsi" => match words.get(1).map(|s| s.as_str()) {
+            Some("setup") => {
+                let mut ok = false;
+                for (game, r) in crate::gsi::setup() {
+                    match r {
+                        Ok(p) => {
+                            ok = true;
+                            println!("{}: wrote {}", game.name(), p.display());
+                        }
+                        Err(e) => println!("{}: {}", game.name(), e),
+                    }
+                }
+                println!("Dota 2 also needs -gamestateintegration in its Steam launch options. Restart the games to pick it up.");
+                if ok { 0 } else { 1 }
+            }
+            _ => fail("use: kludgekit gsi setup".into()),
         },
         "re4" => match words.get(1).map(|s| s.as_str()) {
             Some("watch") => crate::re4::watch(),

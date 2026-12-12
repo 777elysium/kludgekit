@@ -11,6 +11,7 @@ pub mod family;
 pub mod focus;
 pub mod games;
 pub mod hidwatch;
+pub mod gsi;
 pub mod import;
 pub mod json;
 pub mod layer;

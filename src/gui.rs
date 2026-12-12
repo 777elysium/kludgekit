@@ -1963,6 +1963,25 @@ impl App {
             }
         });
 
+        egui::CollapsingHeader::new("Counter-Strike 2 and Dota 2 (official game state)").id_salt("game-gsi").show(ui, |ui| {
+            help(ui, "Valve's game state integration: the game itself sends its state to KludgeKit on this computer, so it's \
+                safe online. CS2: health on 1\u{2013}0, armour on Q\u{2013}P, R for a low or empty magazine, a planted bomb on the \
+                bottom row, white while flashed. Dota 2: health on 1\u{2013}0, mana on the Z row, abilities on Q W E D F R (teal \
+                ready, red on cooldown). Press Set up once, then restart the game; Dota 2 also needs -gamestateintegration in \
+                its Steam launch options.");
+            ui.horizontal(|ui| {
+                if ui.button("Set up").on_hover_text("Writes gamestate_integration_kludgekit.cfg into each game's cfg folder").clicked() {
+                    let done: Vec<String> = kludgekit::gsi::setup().into_iter().map(|(g, r)| match r {
+                        Ok(_) => format!("{}: ready", g.name()),
+                        Err(e) => format!("{}: {}", g.name(), e),
+                    }).collect();
+                    let any = done.iter().any(|d| d.ends_with("ready"));
+                    self.say(format!("{}. Restart the game to pick it up.", done.join("; ")), !any);
+                }
+                status_line(ui, last("gsi.log", "Nothing received yet"));
+            });
+        });
+
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
             help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
                 she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
