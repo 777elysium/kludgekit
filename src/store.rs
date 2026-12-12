@@ -661,8 +661,6 @@ pub struct Settings {
     pub game_data: bool,
     /// Ship of Harkinian's program (AppImage), for Launch Ship of Harkinian.
     pub soh_path: String,
-    /// Path of Exile 2's Client.txt (empty = find it in the Steam libraries).
-    pub poe_log: String,
 }
 
 
@@ -677,7 +675,7 @@ impl Default for Settings {
                    switch_on_focus: is_kde(),
                    net_bind: crate::netlight::BIND.into(), ddp_port: crate::netlight::DDP_PORT,
                    e131_port: crate::netlight::E131_PORT, e131_universe: 1, game_data: true,
-                   soh_path: String::new(), poe_log: String::new() }
+                   soh_path: String::new() }
     }
 }
 
@@ -723,7 +721,6 @@ impl Store {
             };
             settings.game_data = j.get("game_data").and_then(|v| v.boolean()).unwrap_or(true);
             settings.soh_path = j.get("soh_path").and_then(|v| v.str()).unwrap_or("").to_string();
-            settings.poe_log = j.get("poe_log").and_then(|v| v.str()).unwrap_or("").to_string();
             if let Some(n) = j.get("network") {
                 settings.net_bind = n.get("bind").and_then(|v| v.str()).map(str::trim).filter(|h| !h.is_empty())
                     .unwrap_or(crate::netlight::BIND).to_string();
@@ -822,7 +819,6 @@ impl Store {
             ("switch_on", json::s(if s.switch_on_focus { "focused" } else { "running" })),
             ("game_data", Json::Bool(s.game_data)),
             ("soh_path", json::s(&s.soh_path)),
-            ("poe_log", json::s(&s.poe_log)),
             ("network", json::obj(vec![("bind", json::s(&s.net_bind)), ("ddp_port", json::n(s.ddp_port as i64)),
                                        ("e131_port", json::n(s.e131_port as i64)), ("universe", json::n(s.e131_universe as i64))])),
         ]);

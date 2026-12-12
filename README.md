@@ -256,24 +256,15 @@ addresses. `kludgekit re4 doctor` checks each step while the game runs;
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
 in `src/overlay.rs`).
 
-## Path of Exile 2 (and other online games)
+## Online games
 
-Online games with anti-cheat never have their process touched: KludgeKit only reads the memory of
-an explicit list of offline single-player games (`bio4.exe`, `soh.elf`, `soh.appimage`, `soh`).
-The check sits in front of every memory and memory-map read, so any other program is refused
-before anything is opened, whatever asks for it.
-
-For Path of Exile 2, the lighting comes from things outside the game:
-
-- **Your key presses**, read from the keyboard's own reports like every reactive key.
-  **Settings → Game data → Path of Exile 2 → Add PoE2 keys to this profile** sets flasks on 1–5
-  (Flask style, 4 s; adjust each key's duration and recharge on the Reactive colour layer),
-  Shift/Ctrl/Alt as hold spotlights and Q–T as heatmap skills, and links the profile to
-  `PathOfExileSteam.exe` so it switches on with the game.
-- **The game's log file** (`logs/Client.txt`, the same file trade tools read), found in your Steam
-  libraries or set by path: a gold flash when you level up, a red pulse when you die, and a soft
-  flash entering an area (blue in towns and hideouts). The first level-up tells KludgeKit your
-  character's name, so other players' deaths are ignored after that.
+KludgeKit only ever reads the memory of an explicit list of offline single-player games
+(`bio4.exe`, `soh.elf`, `soh.appimage`, `soh`). The check sits in front of every memory and
+memory-map read, so any other program, online games with anti-cheat like Path of Exile 2
+included, is refused before anything is opened. For those games KludgeKit reads nothing from the
+game at all: set up a profile yourself with reactive keys (Flask timers on your flask keys, Hold
+spotlight on modifiers, Heatmap on skills) and link it to the game's program on the Game tab (for
+Path of Exile 2 on Steam, `PathOfExileSteam.exe`) so it switches on while the game runs.
 
 ## Applying
 

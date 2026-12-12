@@ -1963,44 +1963,6 @@ impl App {
             }
         });
 
-        egui::CollapsingHeader::new("Path of Exile 2 (online: no memory reading)").id_salt("game-poe2").show(ui, |ui| {
-            help(ui, "An online game with anti-cheat, so KludgeKit never touches its process. Lighting comes from your own key \
-                presses (flask timers on 1\u{2013}5, modifier spotlights, skill heat) and from the game's log file (Client.txt): a gold \
-                flash on level up, a red pulse when you die, a soft flash entering an area (blue in towns and hideouts).");
-            ui.horizontal(|ui| {
-                if ui.button("Add PoE2 keys to this profile").on_hover_text(
-                    "Flasks on 1\u{2013}5 (4 s each, change them on the Per-key colours tab, Reactive layer), Shift/Ctrl/Alt \
-                     spotlight while held, Q\u{2013}T heat up with use. Turns reactive lighting on.").clicked()
-                {
-                    let sel = self.sel;
-                    let p = &mut self.store.profiles[sel];
-                    for k in kludgekit::poe::reactive_preset() {
-                        p.reactive_keys.retain(|o| !o.id.eq_ignore_ascii_case(&k.id));
-                        p.reactive_keys.push(k);
-                    }
-                    p.reactive.enabled = true;
-                    if !p.processes.iter().any(|x| x.eq_ignore_ascii_case("PathOfExileSteam.exe")) {
-                        p.processes.push("PathOfExileSteam.exe".into());
-                    }
-                    let name = p.name.clone();
-                    if self.save() {
-                        self.say(format!("Added the Path of Exile 2 keys to \u{201c}{}\u{201d} and linked it to PathOfExileSteam.exe, \
-                            so it switches on while the game runs.", name), false);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Log");
-                let found = kludgekit::poe::find_log().map(|p| p.display().to_string());
-                let r = ui.add(egui::TextEdit::singleline(&mut self.store.settings.poe_log).desired_width(300.0)
-                    .hint_text(found.unwrap_or_else(|| "\u{2026}/Path of Exile 2/logs/Client.txt".into())));
-                if r.lost_focus() {
-                    self.save();
-                }
-            });
-            status_line(ui, last("poe2.log", "Not seen yet"));
-        });
-
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
             help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
                 she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
