@@ -267,7 +267,9 @@ you start it. KludgeKit never launches it:
 | R | reloading: blinks green after a reload, pulses amber when the magazine is low (a quarter or less), blinks red when it's empty; otherwise it's part of Ashley's bar |
 
 The board flashes red when you're hurt and green when you heal, and pulses red when you die. On
-the title screen and in menus the keyboard shows your profile as usual. KludgeKit learns each
+the title screen and in menus the keyboard shows your profile as usual. Like every game here,
+this draws over whichever profile is on; a profile linked to the game only changes what's
+underneath. KludgeKit learns each
 weapon's full magazine from what it holds (full when you first draw it and after each reload). Link a profile to `bio4.exe`
 on the Game tab to switch to it while you play.
 

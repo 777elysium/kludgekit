@@ -1863,8 +1863,9 @@ impl App {
         ui.add_space(16.0);
         ui.label(RichText::new("Game data").strong());
         ui.add_space(4.0);
-        if ui.checkbox(&mut self.store.settings.game_data, "Show game data on the keys")
-            .on_hover_text("Supported games draw over your colours while they run; reactive keys stay on top")
+        if ui.checkbox(&mut self.store.settings.game_data, "Show game data on the keys, over whichever profile is on")
+            .on_hover_text("Supported games draw over your colours while they run, whatever the profile; reactive keys stay \
+                on top. Linking a profile to a game on the Game tab only changes the profile underneath.")
             .changed()
         {
             self.save();

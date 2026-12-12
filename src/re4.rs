@@ -130,11 +130,18 @@ fn u32_at(mem: &Mem, addr: u64) -> Result<u32, Error> {
 /// The pointer a unique code match refers to (the 4 bytes at `at` inside it).
 fn pointer_in(mem: &Mem, regions: &[Region], code: &str, at: u64) -> Result<Option<u64>, Error> {
     let hits = scan(mem, regions, &pattern(code));
-    if hits.len() != 1 {
-        return Ok(None); // missing or ambiguous: don't guess
+    // The same code can be in the game more than once (the item manager's is, twice): fine when
+    // every copy refers to the same address; different addresses are ambiguous, so no guess.
+    let mut found: Option<u64> = None;
+    for h in hits {
+        let p = u32_at(mem, h + at)? as u64;
+        match found {
+            None => found = Some(p),
+            Some(f) if f == p => {}
+            Some(_) => return Ok(None),
+        }
     }
-    let p = u32_at(mem, hits[0] + at)? as u64;
-    Ok((p >= 0x10000).then_some(p))
+    Ok(found.filter(|p| *p >= 0x10000))
 }
 
 pub fn locate(mem: &Mem) -> Result<Option<Pointers>, Error> {
@@ -678,5 +685,13 @@ mod tests {
             assert_eq!(pointer_in(&mem, &[r], PG_CODE, 1).unwrap(), Some(g_addr));
         }
         assert_eq!(pointer_in(&mem, &[r], PL_CODE, 1).unwrap(), None);
+        // two copies of the same instruction agree; two that disagree are ambiguous
+        let copy = code[16..30].to_vec();
+        code[100..114].copy_from_slice(&copy);
+        if fits {
+            assert_eq!(pointer_in(&mem, &[r], PG_CODE, 1).unwrap(), Some(g_addr));
+        }
+        code[101] ^= 0x40;
+        assert_eq!(pointer_in(&mem, &[r], PG_CODE, 1).unwrap(), None);
     }
 }
