@@ -20,6 +20,7 @@ pub mod netlight;
 pub mod overlay;
 pub mod procmem;
 pub mod perm;
+pub mod poe;
 pub mod presets;
 pub mod protocol;
 pub mod re4;

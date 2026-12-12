@@ -78,6 +78,8 @@ fn style_tag(s: kludgekit::reactive::Style, cooldown_ms: u32) -> String {
         Style::Sparkle => "sparkle".into(),
         Style::Latch => "latch".into(),
         Style::Cooldown => format!("{}s", (cooldown_ms as f32 / 1000.0 * 10.0).round() / 10.0),
+        Style::Flask => "flask".into(),
+        Style::Spotlight => "spot".into(),
     }
 }
 
@@ -112,6 +114,9 @@ struct App {
     /// The Style tool's style and cooldown (seconds).
     key_style: kludgekit::reactive::Style,
     key_cooldown_s: f32,
+    /// Flask: effect duration and recharge (0 = none), seconds.
+    key_duration_s: f32,
+    key_recharge_s: f32,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
     detected_at: std::time::Instant,
@@ -206,6 +211,8 @@ impl App {
             reactive_tool: ReactiveTool::Colour,
             key_style: kludgekit::reactive::Style::Latch,
             key_cooldown_s: 5.0,
+            key_duration_s: 4.0,
+            key_recharge_s: 0.0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
             map_clear_others: false,
@@ -936,6 +943,8 @@ impl App {
                         Style::Sparkle => "the key and one or two random neighbours light up with a short trail",
                         Style::Latch => "each press turns a lasting highlight on or off",
                         Style::Cooldown => "a press starts a countdown: dim red until ready, then it flashes",
+                        Style::Flask => "a press lights the key, draining over its duration (4 s unless the key sets its own)",
+                        Style::Spotlight => "while held, the key glows and the rest of the keyboard dims",
                     }).small().color(Color32::GRAY));
                 });
                 ui.horizontal(|ui| {
@@ -1079,6 +1088,12 @@ impl App {
                     ui.add(egui::DragValue::new(&mut self.key_cooldown_s).range(0.5..=600.0).speed(0.1).suffix(" s"))
                         .on_hover_text("How long the countdown lasts");
                 }
+                if self.key_style == kludgekit::reactive::Style::Flask {
+                    ui.add(egui::DragValue::new(&mut self.key_duration_s).range(0.2..=600.0).speed(0.1).prefix("lasts ").suffix(" s"))
+                        .on_hover_text("How long the effect lasts (the key drains over this time)");
+                    ui.add(egui::DragValue::new(&mut self.key_recharge_s).range(0.0..=600.0).speed(0.1).prefix("recharge ").suffix(" s"))
+                        .on_hover_text("Then a cooldown countdown before it can be used again (0 = none)");
+                }
             });
             ui.horizontal(|ui| {
                 ui.add_space(62.0);
@@ -1142,7 +1157,12 @@ impl App {
                     }
                     (false, ReactiveTool::Style) => {
                         cur.style = Some(self.key_style);
-                        cur.cooldown_ms = (self.key_style == Style::Cooldown).then(|| (self.key_cooldown_s * 1000.0).round() as u32);
+                        cur.cooldown_ms = match self.key_style {
+                            Style::Cooldown => Some((self.key_cooldown_s * 1000.0).round() as u32),
+                            Style::Flask if self.key_recharge_s >= 0.5 => Some((self.key_recharge_s * 1000.0).round() as u32),
+                            _ => None,
+                        };
+                        cur.duration_ms = (self.key_style == Style::Flask).then(|| (self.key_duration_s * 1000.0).round() as u32);
                         rk.push(cur);
                     }
                 }
@@ -1941,6 +1961,44 @@ impl App {
                     }
                 });
             }
+        });
+
+        egui::CollapsingHeader::new("Path of Exile 2 (online: no memory reading)").id_salt("game-poe2").show(ui, |ui| {
+            help(ui, "An online game with anti-cheat, so KludgeKit never touches its process. Lighting comes from your own key \
+                presses (flask timers on 1\u{2013}5, modifier spotlights, skill heat) and from the game's log file (Client.txt): a gold \
+                flash on level up, a red pulse when you die, a soft flash entering an area (blue in towns and hideouts).");
+            ui.horizontal(|ui| {
+                if ui.button("Add PoE2 keys to this profile").on_hover_text(
+                    "Flasks on 1\u{2013}5 (4 s each, change them on the Per-key colours tab, Reactive layer), Shift/Ctrl/Alt \
+                     spotlight while held, Q\u{2013}T heat up with use. Turns reactive lighting on.").clicked()
+                {
+                    let sel = self.sel;
+                    let p = &mut self.store.profiles[sel];
+                    for k in kludgekit::poe::reactive_preset() {
+                        p.reactive_keys.retain(|o| !o.id.eq_ignore_ascii_case(&k.id));
+                        p.reactive_keys.push(k);
+                    }
+                    p.reactive.enabled = true;
+                    if !p.processes.iter().any(|x| x.eq_ignore_ascii_case("PathOfExileSteam.exe")) {
+                        p.processes.push("PathOfExileSteam.exe".into());
+                    }
+                    let name = p.name.clone();
+                    if self.save() {
+                        self.say(format!("Added the Path of Exile 2 keys to \u{201c}{}\u{201d} and linked it to PathOfExileSteam.exe, \
+                            so it switches on while the game runs.", name), false);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Log");
+                let found = kludgekit::poe::find_log().map(|p| p.display().to_string());
+                let r = ui.add(egui::TextEdit::singleline(&mut self.store.settings.poe_log).desired_width(300.0)
+                    .hint_text(found.unwrap_or_else(|| "\u{2026}/Path of Exile 2/logs/Client.txt".into())));
+                if r.lost_focus() {
+                    self.save();
+                }
+            });
+            status_line(ui, last("poe2.log", "Not seen yet"));
         });
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {

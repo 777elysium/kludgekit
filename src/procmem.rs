@@ -9,8 +9,34 @@
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 
+/// The only programs whose memory KludgeKit ever opens: offline, single-player games with no
+/// anti-cheat. Anything else (online games especially: Path of Exile 2 and the like) is refused
+/// before /proc/<pid>/mem or its memory map is opened, whatever asks for it. Matched against the
+/// process name, program file and first command-line word, case-insensitively.
+pub const OFFLINE_GAMES: [&str; 4] = ["bio4.exe", "soh.elf", "soh.appimage", "soh"];
+
+/// Whether `pid` is one of OFFLINE_GAMES (and so may be read).
+pub fn allowed(pid: i32) -> bool {
+    if cfg!(test) && pid == std::process::id() as i32 {
+        return true; // the tests read their own memory
+    }
+    names_of(pid).iter().any(|n| OFFLINE_GAMES.contains(&n.as_str()))
+}
+
+fn check(pid: i32) -> Result<(), Error> {
+    if !std::path::Path::new(&format!("/proc/{}", pid)).exists() {
+        return Err(Error::Gone);
+    }
+    if !allowed(pid) {
+        return Err(Error::NotAllowed(names_of(pid).first().cloned().unwrap_or_default()));
+    }
+    Ok(())
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Error {
+    /// Not on the offline-games allowlist: never read.
+    NotAllowed(String),
     /// Linux won't let us read it (see `permission_help`).
     Permission,
     /// The process ended.
@@ -80,6 +106,7 @@ pub fn descends_from(pid: i32, ancestor: i32) -> bool {
 /// The program's own writable data: its read-write mappings plus the anonymous mapping right
 /// after them (.bss, where uninitialised globals like gSaveContext live).
 pub fn data_regions(pid: i32) -> Result<Vec<Region>, Error> {
+    check(pid)?;
     let exe: PathBuf = std::fs::read_link(format!("/proc/{}/exe", pid)).map_err(|e| io_err(e))?;
     let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     let maps = std::fs::read_to_string(format!("/proc/{}/maps", pid)).map_err(io_err)?;
@@ -93,6 +120,7 @@ pub fn all_writable(pid: i32) -> Result<Vec<(Region, String)>, Error> {
 
 /// Every mapping: region, permissions ("r-xp"…) and path (may contain spaces).
 pub fn mappings(pid: i32) -> Result<Vec<(Region, String, String)>, Error> {
+    check(pid)?;
     let maps = std::fs::read_to_string(format!("/proc/{}/maps", pid)).map_err(io_err)?;
     Ok(maps.lines().filter_map(maps_line).map(|(start, end, perms, path)| (Region { start, end }, perms.to_string(), path.to_string())).collect())
 }
@@ -149,6 +177,7 @@ pub struct Mem {
 
 impl Mem {
     pub fn open(pid: i32) -> Result<Mem, Error> {
+        check(pid)?; // the allowlist comes before anything is opened
         let file = std::fs::File::open(format!("/proc/{}/mem", pid)).map_err(io_err)?;
         let m = Mem { file, pid };
         // opening can succeed where reading isn't allowed: try a read of the program's data
@@ -218,6 +247,23 @@ mod tests {
 7f0000100000-7f0000200000 rw-p 00000000 08:01 99 /usr/lib/libc.so.6";
         let r = parse_maps(maps, "/tmp/.mount_soh/usr/bin/soh.elf");
         assert_eq!(r, vec![Region { start: 0x55d0a0900000, end: 0x55d0a0a00000 }, Region { start: 0x55d0a0a00000, end: 0x55d0a1a00000 }]);
+    }
+
+    #[test]
+    fn only_offline_games_are_ever_opened() {
+        // a process that isn't on the list: its memory and memory map are refused
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let pid = child.id() as i32;
+        assert!(!allowed(pid));
+        assert_eq!(Mem::open(pid).err(), Some(Error::NotAllowed("sleep".into())));
+        assert!(matches!(mappings(pid), Err(Error::NotAllowed(_))));
+        assert!(matches!(data_regions(pid), Err(Error::NotAllowed(_))));
+        let _ = child.kill();
+        let _ = child.wait();
+        for g in ["bio4.exe", "soh.elf", "soh.appimage", "soh"] {
+            assert!(OFFLINE_GAMES.contains(&g));
+        }
+        assert!(!OFFLINE_GAMES.iter().any(|g| g.contains("pathofexile")));
     }
 
     #[test]

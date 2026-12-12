@@ -42,10 +42,16 @@ pub enum Style {
     Latch,
     /// A press starts a countdown: the key pulses dim red until it's ready, then flashes.
     Cooldown,
+    /// A press starts an effect that lasts a while (a flask, a buff): the key shows its colour,
+    /// draining as the time runs out, then (with a recharge time) counts down like Cooldown.
+    Flask,
+    /// While held, the key glows and the rest of the keyboard dims (Shift, Ctrl, Alt modifiers).
+    Spotlight,
 }
 
 impl Style {
-    pub const ALL: [Style; 7] = [Style::Flash, Style::Ripple, Style::Crosshair, Style::Heatmap, Style::Sparkle, Style::Latch, Style::Cooldown];
+    pub const ALL: [Style; 9] = [Style::Flash, Style::Ripple, Style::Crosshair, Style::Heatmap, Style::Sparkle, Style::Latch,
+                                 Style::Cooldown, Style::Flask, Style::Spotlight];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -56,6 +62,8 @@ impl Style {
             Style::Sparkle => "sparkle",
             Style::Latch => "latch",
             Style::Cooldown => "cooldown",
+            Style::Flask => "flask",
+            Style::Spotlight => "spotlight",
         }
     }
 
@@ -68,6 +76,8 @@ impl Style {
             Style::Sparkle => "Neighbour sparkle",
             Style::Latch => "Latch toggle",
             Style::Cooldown => "Cooldown timer",
+            Style::Flask => "Flask / duration timer",
+            Style::Spotlight => "Hold spotlight",
         }
     }
 
@@ -80,6 +90,8 @@ impl Style {
             "sparkle" | "neighboursparkle" | "neighborsparkle" => Style::Sparkle,
             "latch" | "toggle" | "latchtoggle" => Style::Latch,
             "cooldown" | "timer" | "cooldowntimer" => Style::Cooldown,
+            "flask" | "duration" | "durationtimer" | "buff" | "flasktimer" => Style::Flask,
+            "spotlight" | "hold" | "holdspotlight" | "modifier" => Style::Spotlight,
             _ => return None,
         })
     }
@@ -91,6 +103,9 @@ pub const DECAY_MAX_MS: u32 = 10_000;
 pub const COOLDOWN_DEFAULT_MS: u32 = 5000;
 pub const COOLDOWN_MIN_MS: u32 = 500;
 pub const COOLDOWN_MAX_MS: u32 = 600_000;
+pub const DURATION_DEFAULT_MS: u32 = 4000;
+pub const DURATION_MIN_MS: u32 = 200;
+pub const DURATION_MAX_MS: u32 = 600_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -121,6 +136,8 @@ pub struct KeyReactive {
     pub color: Option<[u8; 3]>,
     pub style: Option<Style>,
     pub cooldown_ms: Option<u32>,
+    /// Flask: how long the effect lasts.
+    pub duration_ms: Option<u32>,
 }
 
 impl KeyReactive {
@@ -132,7 +149,7 @@ impl KeyReactive {
     }
     /// Says nothing the profile doesn't already: can be dropped.
     pub fn is_inherit(&self) -> bool {
-        !self.off && self.color.is_none() && self.style.is_none() && self.cooldown_ms.is_none()
+        !self.off && self.color.is_none() && self.style.is_none() && self.cooldown_ms.is_none() && self.duration_ms.is_none()
     }
 }
 
@@ -143,6 +160,8 @@ pub struct Trigger {
     /// None = the profile's colour.
     pub colour: Option<[u8; 3]>,
     pub cooldown_ms: u32,
+    /// Flask: how long the effect lasts (its recharge is cooldown_ms, 0 = none).
+    pub duration_ms: u32,
 }
 
 /// Middle of each key, by LED, in layout units.
@@ -294,6 +313,10 @@ pub struct Glow {
     latches: HashMap<u8, Option<[u8; 3]>>,
     /// Cooldowns: (seconds since the press, length in seconds, colour).
     cooldowns: HashMap<u8, (f32, f32, Option<[u8; 3]>)>,
+    /// Flasks: (seconds since the press, duration, recharge, colour).
+    flasks: HashMap<u8, (f32, f32, f32, Option<[u8; 3]>)>,
+    /// Held spotlight keys and their colour.
+    spots: HashMap<u8, Option<[u8; 3]>>,
     rng: u32,
 }
 
@@ -311,6 +334,22 @@ impl Glow {
 
     pub fn release(&mut self, led: u8) {
         self.held.retain(|l| *l != led);
+        self.spots.remove(&led);
+    }
+
+    /// Use a flask: its effect starts again from full (a press while it recharges does nothing,
+    /// like the game).
+    pub fn start_flask(&mut self, led: u8, duration_ms: u32, recharge_ms: u32, colour: Option<[u8; 3]>) {
+        if let Some((t, d, r, _)) = self.flasks.get(&led) {
+            if *t >= *d && *t < d + r {
+                return;
+            }
+        }
+        self.flasks.insert(led, (0.0, duration_ms as f32 / 1000.0, recharge_ms as f32 / 1000.0, colour));
+    }
+
+    pub fn spotlight(&mut self, led: u8, colour: Option<[u8; 3]>) {
+        self.spots.insert(led, colour);
     }
 
     pub fn ripple_from(&mut self, x: f32, y: f32) {
@@ -427,6 +466,10 @@ impl Glow {
             c.0 += secs;
             c.0 < c.1 + READY_SECS
         });
+        self.flasks.retain(|_, f| {
+            f.0 += secs;
+            f.0 < f.1 + f.2 + if f.2 > 0.0 { READY_SECS } else { 0.0 }
+        });
         self.active()
     }
 
@@ -434,6 +477,7 @@ impl Glow {
     pub fn active(&self) -> bool {
         !self.level.is_empty() || !self.ripples.is_empty() || !self.beams.is_empty() || !self.pending.is_empty()
             || !self.heat.is_empty() || !self.latches.is_empty() || !self.cooldowns.is_empty()
+            || !self.flasks.is_empty() || !self.spots.is_empty()
     }
 
     /// How lit an LED is by flashes, ripples and beams, and by which colour (None = the
@@ -482,6 +526,28 @@ impl Glow {
                     ready // ready: blink bright
                 } else {
                     *c
+                };
+            }
+            if let Some((t, dur, rech, own)) = self.flasks.get(led) {
+                let full = own.unwrap_or(flash);
+                out = if t < dur {
+                    // active: its colour, draining to a quarter as the time runs out
+                    mix(mix(full, [0, 0, 0], 0.75), full, 1.0 - t / dur)
+                } else if *t < dur + rech {
+                    let tt = t - dur;
+                    let progress = tt / rech;
+                    let pulse = 0.5 + 0.5 * (std::f32::consts::TAU * tt * (0.8 + 2.2 * progress)).sin();
+                    mix(mix(*c, [0, 0, 0], 0.7), COOLING, 0.35 + 0.35 * pulse)
+                } else if (((t - dur - rech) / 0.15) as u32) % 2 == 0 {
+                    full // recharged: blink
+                } else {
+                    *c
+                };
+            }
+            if !self.spots.is_empty() {
+                out = match self.spots.get(led) {
+                    Some(own) => own.unwrap_or(flash),
+                    None => mix(out, [0, 0, 0], 0.75), // everything else dims while a spotlight key is held
                 };
             }
             if let Some(own) = self.latches.get(led) {
@@ -549,6 +615,8 @@ impl Streamer {
             }
             Style::Latch => self.glow.toggle_latch(led, c),
             Style::Cooldown => self.glow.start_cooldown(led, t.cooldown_ms, c),
+            Style::Flask => self.glow.start_flask(led, t.duration_ms, t.cooldown_ms, c),
+            Style::Spotlight => self.glow.spotlight(led, c),
         }
     }
 
@@ -632,10 +700,13 @@ pub fn trigger_for(p: &Profile, led: u8) -> Option<Trigger> {
     if own.map(|k| k.off).unwrap_or(false) {
         return None;
     }
+    let style = own.and_then(|k| k.style).unwrap_or(p.reactive.style);
     Some(Trigger {
-        style: own.and_then(|k| k.style).unwrap_or(p.reactive.style),
+        style,
         colour: own.and_then(|k| k.color),
-        cooldown_ms: own.and_then(|k| k.cooldown_ms).unwrap_or(p.reactive.cooldown_ms),
+        // a flask only shows a recharge when it has its own
+        cooldown_ms: own.and_then(|k| k.cooldown_ms).unwrap_or(if style == Style::Flask { 0 } else { p.reactive.cooldown_ms }),
+        duration_ms: own.and_then(|k| k.duration_ms).unwrap_or(DURATION_DEFAULT_MS),
     })
 }
 
@@ -665,7 +736,7 @@ mod tests {
     }
 
     fn flash() -> Trigger {
-        Trigger { style: Style::Flash, colour: None, cooldown_ms: COOLDOWN_DEFAULT_MS }
+        Trigger { style: Style::Flash, colour: None, cooldown_ms: COOLDOWN_DEFAULT_MS, duration_ms: DURATION_DEFAULT_MS }
     }
 
     fn black() -> Vec<(u8, [u8; 3])> {
@@ -764,7 +835,7 @@ mod tests {
     fn lock_keys_resend_the_frame_after_the_press() {
         let t0 = std::time::Instant::now();
         let mut st = Streamer::default();
-        let latch = Trigger { style: Style::Latch, colour: Some([255, 176, 0]), cooldown_ms: 0 };
+        let latch = Trigger { style: Style::Latch, colour: Some([255, 176, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS };
         st.press(led("Caps"), latch);
         assert!(run(&mut st, t0, 0, 100, &on()).is_some());
         st.press(led("Caps"), latch); // off: the keyboard may miss this frame
@@ -808,7 +879,7 @@ mod tests {
     #[test]
     fn latch_toggles_and_stays() {
         let t0 = std::time::Instant::now();
-        let latch = Trigger { style: Style::Latch, colour: Some([255, 128, 0]), cooldown_ms: 0 };
+        let latch = Trigger { style: Style::Latch, colour: Some([255, 128, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS };
         let mut st = Streamer::default();
         st.press(led("Caps"), latch);
         st.release(led("Caps"));
@@ -823,7 +894,7 @@ mod tests {
     fn cooldown_pulses_red_then_flashes_ready_then_ends() {
         let t0 = std::time::Instant::now();
         let s = Settings { color: [0, 255, 0], ..on() };
-        let cd = Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 1000 };
+        let cd = Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 1000, duration_ms: DURATION_DEFAULT_MS };
         let mut st = Streamer::default();
         st.press(led("Q"), cd);
         let counting = colour_of(&run(&mut st, t0, 0, 300, &s).unwrap(), "Q");
@@ -872,11 +943,36 @@ mod tests {
     }
 
     #[test]
+    fn flasks_drain_then_recharge_and_spotlights_dim_the_rest() {
+        let base = vec![(1u8, [10, 10, 10]), (2u8, [100, 100, 100])];
+        let mut g = Glow::default();
+        g.start_flask(1, 1000, 2000, Some([0, 200, 0]));
+        assert_eq!(g.frame(&base, [255; 3])[0].1, [0, 200, 0]); // full at the start
+        g.step(Duration::from_millis(500), Duration::from_millis(300));
+        let half = g.frame(&base, [255; 3])[0].1;
+        assert!(half[1] < 200 && half[1] > 50, "{:?}", half);
+        g.step(Duration::from_millis(1000), Duration::from_millis(300));
+        let cooling = g.frame(&base, [255; 3])[0].1;
+        assert!(cooling[0] > cooling[1], "recharging pulses red: {:?}", cooling);
+        g.start_flask(1, 1000, 2000, Some([0, 200, 0])); // can't use it while it recharges
+        assert!(g.frame(&base, [255; 3])[0].1[0] > g.frame(&base, [255; 3])[0].1[1]);
+        g.step(Duration::from_millis(2000 + 900), Duration::from_millis(300));
+        assert!(!g.active());
+
+        g.spotlight(1, Some([255, 255, 0]));
+        let f = g.frame(&base, [255; 3]);
+        assert_eq!(f[0].1, [255, 255, 0]);
+        assert!(f[1].1[0] < 100, "the rest dims: {:?}", f[1].1);
+        g.release(1);
+        assert_eq!(g.frame(&base, [255; 3])[1].1, [100, 100, 100]);
+    }
+
+    #[test]
     fn clearing_drops_latches_cooldowns_and_heat_at_once() {
         let t0 = std::time::Instant::now();
         let mut st = Streamer::default();
         st.press(led("Caps"), Trigger { style: Style::Latch, ..flash() });
-        st.press(led("Q"), Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 60_000 });
+        st.press(led("Q"), Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 60_000, duration_ms: DURATION_DEFAULT_MS });
         st.press(led("W"), Trigger { style: Style::Heatmap, ..flash() });
         let f = run(&mut st, t0, 0, 50, &on()).unwrap();
         assert!(["Caps", "Q", "W"].iter().all(|id| colour_of(&f, id) != [0, 0, 0]));

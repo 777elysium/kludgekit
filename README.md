@@ -94,6 +94,8 @@ hide them.
 | Neighbour sparkle | the key and 1–2 random neighbours (within 1.2 keys) light up with a short trail |
 | Latch toggle | each press turns a lasting highlight on or off (Caps Lock, crouch, aim) |
 | Cooldown timer | a press starts a countdown: dim red pulse, then it blinks bright when ready (presses while it counts are ignored) |
+| Flask / duration timer | a press lights the key in its colour, draining to dim over the effect's duration (4 s unless the key sets its own); with a recharge time it then counts down like a cooldown |
+| Hold spotlight | while the key is held it glows and the rest of the keyboard dims (modifiers: Shift, Ctrl, Alt) |
 
 Keys can differ: on **Per-key colours**, switch the **Editing layer** to **Reactive colour** and
 click keys to give them their own colour or their own style (a latch on Caps Lock, an 8-second
@@ -110,6 +112,8 @@ In a profile file (see Importing a profile):
   "Q": {"base": "#3050FF", "reactive": {"style": "cooldown", "cooldown_s": 8}},
   "CapsLock": {"reactive": {"style": "latch", "color": "#FFB000"}},
   "W": {"reactive": {"style": "heatmap", "color": "#00E5FF"}},
+  "1": {"reactive": {"style": "flask", "duration_s": 4, "cooldown_s": 6, "color": "#E6001E"}},
+  "LAlt": {"reactive": {"style": "spotlight"}},
   "LeftShift": {"reactive": null}
 }
 ```
@@ -251,6 +255,25 @@ addresses. `kludgekit re4 doctor` checks each step while the game runs;
 
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
 in `src/overlay.rs`).
+
+## Path of Exile 2 (and other online games)
+
+Online games with anti-cheat never have their process touched: KludgeKit only reads the memory of
+an explicit list of offline single-player games (`bio4.exe`, `soh.elf`, `soh.appimage`, `soh`).
+The check sits in front of every memory and memory-map read, so any other program is refused
+before anything is opened, whatever asks for it.
+
+For Path of Exile 2, the lighting comes from things outside the game:
+
+- **Your key presses**, read from the keyboard's own reports like every reactive key.
+  **Settings → Game data → Path of Exile 2 → Add PoE2 keys to this profile** sets flasks on 1–5
+  (Flask style, 4 s; adjust each key's duration and recharge on the Reactive colour layer),
+  Shift/Ctrl/Alt as hold spotlights and Q–T as heatmap skills, and links the profile to
+  `PathOfExileSteam.exe` so it switches on with the game.
+- **The game's log file** (`logs/Client.txt`, the same file trade tools read), found in your Steam
+  libraries or set by path: a gold flash when you level up, a red pulse when you die, and a soft
+  flash entering an area (blue in towns and hideouts). The first level-up tells KludgeKit your
+  character's name, so other players' deaths are ignored after that.
 
 ## Applying
 

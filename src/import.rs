@@ -26,7 +26,7 @@ const TOP_FIELDS: [&str; 3] = ["name", "match", "lighting"];
 const MATCH_FIELDS: [&str; 4] = ["window_class", "title_contains", "process", "steam_app_id"];
 const LIGHTING_FIELDS: [&str; 7] = ["mode", "base_color", "brightness", "speed", "direction", "reactive", "keys"];
 const REACTIVE_FIELDS: [&str; 7] = ["enabled", "effect", "color", "fade_ms", "decay_ms", "cooldown_s", "cooldown_ms"];
-const KEY_REACTIVE_FIELDS: [&str; 4] = ["color", "style", "cooldown_s", "cooldown_ms"];
+const KEY_REACTIVE_FIELDS: [&str; 6] = ["color", "style", "cooldown_s", "cooldown_ms", "duration_s", "duration_ms"];
 
 fn style(v: &Json, what: &str, errs: &mut Vec<String>) -> Option<crate::reactive::Style> {
     let t = text(v, what, errs)?;
@@ -36,6 +36,29 @@ fn style(v: &Json, what: &str, errs: &mut Vec<String>) -> Option<crate::reactive
         errs.push(format!("{}: \"{}\" isn't a reactive style. Use {}.", what, t, all.join(", ")));
     }
     s
+}
+
+/// "duration_s" (seconds) or "duration_ms": how long a flask key's effect lasts.
+fn duration(o: &Json, what: &str, errs: &mut Vec<String>) -> Option<u32> {
+    let (min, max) = (crate::reactive::DURATION_MIN_MS, crate::reactive::DURATION_MAX_MS);
+    let ms = match (o.get("duration_s"), o.get("duration_ms")) {
+        (Some(_), Some(_)) => {
+            errs.push(format!("{}: give duration_s or duration_ms, not both.", what));
+            return None;
+        }
+        (Some(Json::Num(n)), None) if n.is_finite() => (n * 1000.0).round() as i64,
+        (Some(v), None) => {
+            errs.push(format!("{}.duration_s: {} must be a number of seconds.", what, v.to_string()));
+            return None;
+        }
+        (None, Some(v)) => whole(v, &format!("{}.duration_ms", what), min as i64, max as i64, errs)?,
+        (None, None) => return None,
+    };
+    if ms < min as i64 || ms > max as i64 {
+        errs.push(format!("{}: the duration must be {} to {} seconds.", what, min as f32 / 1000.0, max / 1000));
+        return None;
+    }
+    Some(ms as u32)
 }
 
 /// "cooldown_s" (seconds, may have decimals) or "cooldown_ms", in range.
@@ -298,12 +321,16 @@ pub fn parse(text_in: &str) -> Result<Imported, String> {
                                                 color: o.get("color").and_then(|x| colour(x, &format!("{}.color", rw), &mut errs)),
                                                 style: o.get("style").and_then(|x| style(x, &format!("{}.style", rw), &mut errs)),
                                                 cooldown_ms: cooldown(o, &rw, &mut errs),
+                                                duration_ms: duration(o, &rw, &mut errs),
                                                 ..Default::default()
                                             }).filter(|k| !k.is_inherit())
                                         }
                                         Some(x) => colour(x, &rw, &mut errs).map(|c| crate::reactive::KeyReactive { color: Some(c), ..Default::default() }),
                                     };
                                     if let Some(k) = r.as_mut() {
+                                        if k.duration_ms.is_some() && k.style.is_none() {
+                                            k.style = Some(crate::reactive::Style::Flask); // a duration means a flask key
+                                        }
                                         if k.cooldown_ms.is_some() && k.style.is_none() {
                                             k.style = Some(crate::reactive::Style::Cooldown); // a cooldown time means a cooldown key
                                         }
@@ -533,7 +560,8 @@ mod tests {
         // the engine: excluded keys don't trigger, overrides use their own colour
         let led = |id: &str| crate::protocol::key_by_id(id).unwrap().led;
         assert_eq!(crate::reactive::trigger_for(&p, led("Tab")), None);
-        let flash = |c| Some(Trigger { style: Style::Flash, colour: c, cooldown_ms: crate::reactive::COOLDOWN_DEFAULT_MS });
+        let flash = |c| Some(Trigger { style: Style::Flash, colour: c, cooldown_ms: crate::reactive::COOLDOWN_DEFAULT_MS,
+                                       duration_ms: crate::reactive::DURATION_DEFAULT_MS });
         assert_eq!(crate::reactive::trigger_for(&p, led("W")), flash(Some([0, 0xe5, 0xff])));
         assert_eq!(crate::reactive::trigger_for(&p, led("A")), flash(None)); // the profile's colour
         // and they survive saving
@@ -556,7 +584,7 @@ mod tests {
                      "G": {"reactive": {"style": "crosshair"}}, "Tab": {"reactive": null}}}}"##).unwrap().profile;
         assert_eq!((p.reactive.style, p.reactive.decay_ms, p.reactive.cooldown_ms), (Style::Heatmap, 2500, 3000));
         assert_eq!(p.reactive_keys, vec![
-            KeyReactive { id: "Q".into(), color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(8500), off: false },
+            KeyReactive { id: "Q".into(), color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(8500), off: false, duration_ms: None },
             KeyReactive { id: "E".into(), style: Some(Style::Cooldown), cooldown_ms: Some(12_000), ..Default::default() }, // a time means cooldown
             KeyReactive { id: "Caps".into(), color: Some([255, 176, 0]), style: Some(Style::Latch), ..Default::default() },
             KeyReactive { id: "G".into(), style: Some(Style::Crosshair), ..Default::default() },
