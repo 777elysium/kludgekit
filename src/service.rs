@@ -522,6 +522,7 @@ pub fn run() -> i32 {
         spawn_restarting("ship of harkinian", crate::soh::watch_in_helper);
         spawn_restarting("resident evil 4", crate::re4::watch_in_helper);
         spawn_restarting("game state integration", crate::gsi::serve);
+        spawn_restarting("games that send their state", crate::push::serve);
     }
     // The keyboard's nodes at the last look. When they change to a non-empty set (at login,
     // plugged in, or re-enumerated after sleep under new /dev/hidraw numbers) the whole profile is

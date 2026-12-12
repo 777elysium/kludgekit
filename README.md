@@ -272,6 +272,13 @@ KludgeKit gets game data in only two ways, and keeps them apart:
      flickers orange while burning. Only your own player, nothing in menus or while spectating.
    - Dota 2: health on 1–0, mana on the Z row, abilities on Q W E D F (R the ultimate): teal when
      ready, dark red on cooldown; the board pulses dim red while you're dead.
+   - NVForever (the Fallout: New Vegas engine) sends its HUD state as JSON over UDP to
+     `127.0.0.1:41975` when started with `NVF_STATE_OUT=1` (a build with its State out
+     feature). HP on 1–0 in the HUD colour (amber by default), red and pulsing below a
+     quarter; AP on Q–P; rads on A–L; the HUD colour on Esc, -, = and Backspace, breathing
+     while the Pip-Boy is open; flashes when you're hurt (red), healed (green) or enter
+     V.A.T.S.; the board pulses red while you're dead. Its lighting goes 2 seconds after the
+     game stops sending. Link a profile to `nvforever` on the Game tab.
    Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it
    its state).
 2. **Reading memory, only for a fixed list of games checked to have no anti-cheat** (single-player,

@@ -1982,6 +1982,15 @@ impl App {
             });
         });
 
+        egui::CollapsingHeader::new("NVForever (Fallout: New Vegas)").id_salt("game-nvforever").show(ui, |ui| {
+            help(ui, "NVForever sends its own HUD state to KludgeKit when you start it with NVF_STATE_OUT=1 (needs an \
+                NVForever build with State out). HP on 1\u{2013}0 in the HUD colour, red and pulsing below a quarter; AP on \
+                Q\u{2013}P; rads on A\u{2013}L; the HUD colour on Esc and Backspace (breathing while the Pip-Boy is open); flashes when \
+                you're hurt, healed or enter V.A.T.S.; the board pulses red when you die. Link a profile to nvforever on the \
+                Game tab to switch to it while you play.");
+            status_line(ui, last("push.log", "Nothing received yet"));
+        });
+
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
             help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
                 she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
