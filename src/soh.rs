@@ -273,7 +273,16 @@ pub fn candidates(mem: &Mem) -> Result<Vec<u64>, Error> {
 
 /// Find gSaveContext: of the places with its shape, the one that scores best (it must have
 /// health). The next frames' checks drop it if it stops looking like a save.
+/// A score this high only comes from a loaded save (health, a real inventory); the
+/// lookalikes in the game's memory score 3 to 6. Before a save is loaded nothing reaches it.
+pub const STRONG: i32 = 9;
+
 pub fn locate(mem: &Mem) -> Result<Option<u64>, Error> {
+    Ok(locate_scored(mem)?.filter(|(s, _)| *s >= STRONG).map(|(_, c)| c))
+}
+
+/// The best-scoring place shaped like the save data, and its score.
+pub fn locate_scored(mem: &Mem) -> Result<Option<(i32, u64)>, Error> {
     let mut best: Option<(i32, u64)> = None;
     for c in candidates(mem)? {
         let mut b = [0u8; SCORE_BLOCK];
@@ -285,7 +294,7 @@ pub fn locate(mem: &Mem) -> Result<Option<u64>, Error> {
             best = Some((s, c));
         }
     }
-    Ok(best.map(|(_, c)| c))
+    Ok(best)
 }
 
 fn status(msg: &str) {
@@ -519,12 +528,22 @@ fn follow(mem: Mem) {
     let mut alive = false;
     loop {
         let now = Instant::now();
-        if base.is_none() && now >= next_look {
-            next_look = now + Duration::from_secs(2);
+        // Look for the save data until a loaded save is found, and again every 30 s in case
+        // a better match turned up (loading another save); switch only to a stronger one.
+        if now >= next_look {
+            next_look = now + Duration::from_secs(if base.is_none() { 2 } else { 30 });
             match locate(&mem) {
-                Ok(b) => base = b,
+                Ok(Some(b)) if Some(b) != base => {
+                    let mut cur = [0u8; SCORE_BLOCK];
+                    let cur_score = base.and_then(|c| mem.read(c, &mut cur).ok().map(|_| score(&cur))).unwrap_or(-1);
+                    let mut new = [0u8; SCORE_BLOCK];
+                    let new_score = mem.read(b, &mut new).ok().map(|_| score(&new)).unwrap_or(-1);
+                    if new_score > cur_score {
+                        base = Some(b);
+                    }
+                }
                 Err(Error::Gone) => break,
-                Err(_) => {}
+                _ => {}
             }
         }
         let mut state = None;
