@@ -26,7 +26,7 @@ const TOP_FIELDS: [&str; 3] = ["name", "match", "lighting"];
 const MATCH_FIELDS: [&str; 4] = ["window_class", "title_contains", "process", "steam_app_id"];
 const LIGHTING_FIELDS: [&str; 7] = ["mode", "base_color", "brightness", "speed", "direction", "reactive", "keys"];
 const REACTIVE_FIELDS: [&str; 7] = ["enabled", "effect", "color", "fade_ms", "decay_ms", "cooldown_s", "cooldown_ms"];
-const KEY_REACTIVE_FIELDS: [&str; 6] = ["color", "style", "cooldown_s", "cooldown_ms", "duration_s", "duration_ms"];
+const KEY_REACTIVE_FIELDS: [&str; 7] = ["color", "style", "cooldown_s", "cooldown_ms", "duration_s", "duration_ms", "hot_color"];
 
 fn style(v: &Json, what: &str, errs: &mut Vec<String>) -> Option<crate::reactive::Style> {
     let t = text(v, what, errs)?;
@@ -229,8 +229,210 @@ fn mode(name: &str) -> Option<String> {
 }
 
 /// Check a profile file. On success nothing has been changed yet; see `add`.
+// ---- the key-list format ---------------------------------------------------------------------
+//
+// {
+//   "name": "Path of Exile 2",
+//   "processes": ["PathOfExileSteam.exe"],
+//   "base_layer": {"color": "#260D10", "brightness": 15},
+//   "keys": {
+//     "1": {"style": "flask", "label": "Life Flask", "color": "#EF4444", "duration": 2.5, "recharge_countdown": false},
+//     "E": {"style": "flask", "color": "#A855F7", "duration": 0.5, "recharge_countdown": true, "cooldown": 4.0},
+//     "Q": {"style": "heatmap", "color": "#8B5CF6", "hot_color": "#F43F5E"},
+//     "W": {"style": "static", "color": "#475569", "brightness": 25},
+//     "Space": {"style": "hold_spotlight", "color": "#E0F2FE"},
+//     "X": {"style": "reactive", "color": "#F59E0B", "fade": 0.6}
+//   }
+// }
+//
+// Times are in seconds. It is translated into the format above and checked the same way;
+// labels become the keys' notes. Keys not listed show the base colour and don't react.
+
+const FLAT_TOP: [&str; 4] = ["name", "processes", "base_layer", "keys"];
+const FLAT_BASE: [&str; 2] = ["color", "brightness"];
+const FLAT_KEY: [&str; 9] = ["style", "label", "color", "brightness", "duration", "recharge_countdown", "cooldown", "hot_color", "fade"];
+
+fn is_flat(j: &Json) -> bool {
+    j.get("lighting").is_none() && (j.get("keys").is_some() || j.get("base_layer").is_some() || j.get("processes").is_some())
+}
+
+fn scaled(c: [u8; 3], pct: f64) -> [u8; 3] {
+    let f = (pct / 100.0).clamp(0.0, 1.0);
+    c.map(|v| (v as f64 * f).round() as u8)
+}
+
+fn seconds(v: &Json, what: &str, errs: &mut Vec<String>) -> Option<f64> {
+    match v {
+        Json::Num(n) if n.is_finite() && *n >= 0.0 => Some(*n),
+        v => {
+            errs.push(format!("{}: {} must be a number of seconds.", what, v.to_string()));
+            None
+        }
+    }
+}
+
+/// The key-list format as the lighting format, with the labels and notes on the side.
+fn from_flat(j: &Json) -> Result<(Json, Vec<(String, String)>, Vec<String>), String> {
+    let mut errs = Vec::new();
+    let mut notes = Vec::new();
+    let mut labels = Vec::new();
+    fields(j, "The profile", &FLAT_TOP, &mut errs);
+    let mut top: Vec<(String, Json)> = Vec::new();
+    if let Some(n) = j.get("name") {
+        top.push(("name".into(), n.clone()));
+    }
+    if let Some(ps) = j.get("processes") {
+        top.push(("match".into(), Json::Obj(vec![("process".into(), ps.clone())])));
+    }
+    let mut light: Vec<(String, Json)> = vec![("mode".into(), json::s("per_key"))];
+    let mut base = [0u8; 3];
+    if let Some(b) = j.get("base_layer") {
+        fields(b, "base_layer", &FLAT_BASE, &mut errs);
+        if let Some(c) = b.get("color").and_then(|v| colour(v, "base_layer.color", &mut errs)) {
+            base = c;
+        }
+        if let Some(v) = b.get("brightness") {
+            match v {
+                // the keyboard's own brightness steps (0-15), or a percentage above that
+                Json::Num(n) if n.is_finite() && *n >= 0.0 && *n <= 15.0 && n.fract() == 0.0 => {
+                    light.push(("brightness".into(), json::n(*n as i64)));
+                }
+                Json::Num(n) if n.is_finite() && *n > 15.0 && *n <= 100.0 => {
+                    let step = (n / 100.0 * 15.0).round() as i64;
+                    light.push(("brightness".into(), json::n(step)));
+                    notes.push(format!("base_layer.brightness {}% is the keyboard's brightness step {} of 15.", n, step));
+                }
+                v => errs.push(format!("base_layer.brightness: {} must be 0 to 15 (the keyboard's steps) or a percentage.", v.to_string())),
+            }
+        }
+    }
+    light.push(("base_color".into(), json::s(&store::color_hex(base))));
+    let mut keys: Vec<(String, Json)> = Vec::new();
+    let mut fades: Vec<f64> = Vec::new();
+    if let Some(k) = j.get("keys") {
+        for (name, v) in k.obj() {
+            let what = format!("keys.{}", name);
+            if !matches!(v, Json::Obj(_)) {
+                errs.push(format!("{}: give an object like {{\"style\": \"flask\", \"color\": \"#EF4444\"}}.", what));
+                continue;
+            }
+            fields(v, &what, &FLAT_KEY, &mut errs);
+            if let Some(l) = v.get("label").and_then(|l| text(l, &format!("{}.label", what), &mut errs)) {
+                if let Some(id) = key_id(name) {
+                    labels.push((id.to_string(), l.to_string()));
+                }
+            }
+            let col = v.get("color").and_then(|c| colour(c, &format!("{}.color", what), &mut errs));
+            let style = v.get("style").and_then(|s| text(s, &format!("{}.style", what), &mut errs)).map(|s| s.trim().to_lowercase()).unwrap_or_default();
+            let mut react: Vec<(String, Json)> = Vec::new();
+            let mut entry: Vec<(String, Json)> = Vec::new();
+            let colour_field = |react: &mut Vec<(String, Json)>| {
+                if let Some(c) = col {
+                    react.push(("color".into(), json::s(&store::color_hex(c))));
+                }
+            };
+            match style.as_str() {
+                "static" | "" => {
+                    let pct = v.get("brightness").map(|b| match b {
+                        Json::Num(n) if n.is_finite() && *n >= 0.0 && *n <= 100.0 => *n,
+                        x => {
+                            errs.push(format!("{}.brightness: {} must be a percentage, 0 to 100.", what, x.to_string()));
+                            100.0
+                        }
+                    }).unwrap_or(100.0);
+                    let c = col.unwrap_or(base);
+                    entry.push(("base".into(), json::s(&store::color_hex(scaled(c, pct)))));
+                    entry.push(("reactive".into(), Json::Null));
+                }
+                "flask" => {
+                    react.push(("style".into(), json::s("flask")));
+                    colour_field(&mut react);
+                    let d = v.get("duration").and_then(|d| seconds(d, &format!("{}.duration", what), &mut errs)).unwrap_or(4.0);
+                    react.push(("duration_s".into(), Json::Num(d)));
+                    let countdown = match v.get("recharge_countdown") {
+                        None => v.get("cooldown").is_some(),
+                        Some(Json::Bool(b)) => *b,
+                        Some(x) => {
+                            errs.push(format!("{}.recharge_countdown: {} must be true or false.", what, x.to_string()));
+                            false
+                        }
+                    };
+                    if countdown {
+                        match v.get("cooldown").and_then(|c| seconds(c, &format!("{}.cooldown", what), &mut errs)) {
+                            Some(c) => react.push(("cooldown_s".into(), Json::Num(c))),
+                            None => errs.push(format!("{}: recharge_countdown is on but there's no \"cooldown\" (seconds).", what)),
+                        }
+                    }
+                }
+                "heatmap" | "heat" => {
+                    react.push(("style".into(), json::s("heatmap")));
+                    colour_field(&mut react);
+                    if let Some(h) = v.get("hot_color") {
+                        react.push(("hot_color".into(), h.clone()));
+                    }
+                }
+                "hold_spotlight" | "spotlight" | "hold" => {
+                    react.push(("style".into(), json::s("spotlight")));
+                    colour_field(&mut react);
+                }
+                "reactive" | "flash" => {
+                    react.push(("style".into(), json::s("flash")));
+                    colour_field(&mut react);
+                    if let Some(f) = v.get("fade").and_then(|f| seconds(f, &format!("{}.fade", what), &mut errs)) {
+                        fades.push(f);
+                    }
+                }
+                other => {
+                    // any KludgeKit style by name (ripple, crosshair, sparkle, latch, cooldown)
+                    react.push(("style".into(), json::s(other)));
+                    colour_field(&mut react);
+                    if let Some(c) = v.get("cooldown").and_then(|c| seconds(c, &format!("{}.cooldown", what), &mut errs)) {
+                        react.push(("cooldown_s".into(), Json::Num(c)));
+                    }
+                }
+            }
+            if !react.is_empty() {
+                entry.push(("reactive".into(), Json::Obj(react)));
+            }
+            keys.push((name.clone(), Json::Obj(entry)));
+        }
+    }
+    // keys not listed: the base colour, and no reaction
+    let listed: Vec<&'static str> = keys.iter().filter_map(|(n, _)| key_id(n)).collect();
+    for k in protocol::layout() {
+        if !listed.contains(&k.id) {
+            keys.push((k.id.to_string(), Json::Obj(vec![("reactive".into(), Json::Null)])));
+        }
+    }
+    let mut reactive: Vec<(String, Json)> = vec![("enabled".into(), Json::Bool(true)), ("effect".into(), json::s("flash"))];
+    if let Some(f) = fades.first() {
+        let ms = (f * 1000.0).round().clamp(crate::reactive::FADE_MIN_MS as f64, crate::reactive::FADE_MAX_MS as f64) as i64;
+        reactive.push(("fade_ms".into(), json::n(ms)));
+        if fades.iter().any(|g| (g - f).abs() > 1e-6) {
+            notes.push(format!("The \"reactive\" keys share one fade time: {:.2} s, the first one given.", f));
+        }
+    }
+    light.push(("reactive".into(), Json::Obj(reactive)));
+    light.push(("keys".into(), Json::Obj(keys)));
+    top.push(("lighting".into(), Json::Obj(light)));
+    if errs.is_empty() {
+        Ok((Json::Obj(top), labels, notes))
+    } else {
+        Err(errs.join("\n"))
+    }
+}
+
 pub fn parse(text_in: &str) -> Result<Imported, String> {
     let j = json::parse(text_in.trim()).ok_or("That isn't valid JSON. Check for a missing comma, quote or brace.")?;
+    if is_flat(&j) {
+        let (converted, labels, mut extra) = from_flat(&j)?;
+        let mut imported = parse(&converted.to_string())?;
+        imported.profile.notes = labels;
+        // the notes about filling unlisted keys describe the translation, not the file
+        imported.notes.retain(|n| !n.contains("got lighting.base_color"));
+        imported.notes.append(&mut extra);
+        return Ok(imported);
+    }
     let mut errs = Vec::new();
     let mut notes = Vec::new();
     if !fields(&j, "The profile", &TOP_FIELDS, &mut errs) {
@@ -322,6 +524,7 @@ pub fn parse(text_in: &str) -> Result<Imported, String> {
                                                 style: o.get("style").and_then(|x| style(x, &format!("{}.style", rw), &mut errs)),
                                                 cooldown_ms: cooldown(o, &rw, &mut errs),
                                                 duration_ms: duration(o, &rw, &mut errs),
+                                                hot_color: o.get("hot_color").and_then(|x| colour(x, &format!("{}.hot_color", rw), &mut errs)),
                                                 ..Default::default()
                                             }).filter(|k| !k.is_inherit())
                                         }
@@ -561,7 +764,7 @@ mod tests {
         let led = |id: &str| crate::protocol::key_by_id(id).unwrap().led;
         assert_eq!(crate::reactive::trigger_for(&p, led("Tab")), None);
         let flash = |c| Some(Trigger { style: Style::Flash, colour: c, cooldown_ms: crate::reactive::COOLDOWN_DEFAULT_MS,
-                                       duration_ms: crate::reactive::DURATION_DEFAULT_MS });
+                                       duration_ms: crate::reactive::DURATION_DEFAULT_MS, hot: None });
         assert_eq!(crate::reactive::trigger_for(&p, led("W")), flash(Some([0, 0xe5, 0xff])));
         assert_eq!(crate::reactive::trigger_for(&p, led("A")), flash(None)); // the profile's colour
         // and they survive saving
@@ -584,7 +787,7 @@ mod tests {
                      "G": {"reactive": {"style": "crosshair"}}, "Tab": {"reactive": null}}}}"##).unwrap().profile;
         assert_eq!((p.reactive.style, p.reactive.decay_ms, p.reactive.cooldown_ms), (Style::Heatmap, 2500, 3000));
         assert_eq!(p.reactive_keys, vec![
-            KeyReactive { id: "Q".into(), color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(8500), off: false, duration_ms: None },
+            KeyReactive { id: "Q".into(), color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(8500), off: false, duration_ms: None, hot_color: None },
             KeyReactive { id: "E".into(), style: Some(Style::Cooldown), cooldown_ms: Some(12_000), ..Default::default() }, // a time means cooldown
             KeyReactive { id: "Caps".into(), color: Some([255, 176, 0]), style: Some(Style::Latch), ..Default::default() },
             KeyReactive { id: "G".into(), style: Some(Style::Crosshair), ..Default::default() },
@@ -671,4 +874,55 @@ mod tests {
         let (j, _) = add(&mut st, parse(&METROID.replace("Metroid Prime\",\n      \"match", "Prime 2\",\n      \"match")).unwrap(), false).unwrap();
         assert_eq!((j, st.profiles[j].name.as_str()), (2, "Prime 2"));
     }
+
+    #[test]
+    fn imports_the_key_list_format() {
+        let r = parse(r##"{
+  "name": "Path of Exile 2",
+  "processes": ["PathOfExileSteam.exe", "PathOfExile.exe"],
+  "base_layer": {"color": "#260D10", "brightness": 15},
+  "keys": {
+    "1": {"style": "flask", "label": "Life Flask", "color": "#EF4444", "duration": 2.5, "recharge_countdown": false},
+    "2": {"style": "flask", "label": "Mana Flask", "color": "#3B82F6", "duration": 3.0, "recharge_countdown": false},
+    "Q": {"style": "heatmap", "label": "Primary Generator / Combo Skill", "color": "#8B5CF6", "hot_color": "#F43F5E"},
+    "E": {"style": "flask", "label": "Cooldown / Curse Skill", "color": "#A855F7", "duration": 0.5, "recharge_countdown": true, "cooldown": 4.0},
+    "R": {"style": "flask", "label": "Guard / Defensive Skill", "color": "#FACC15", "duration": 0.5, "recharge_countdown": true, "cooldown": 6.0},
+    "T": {"style": "flask", "label": "Payoff / Burst Skill", "color": "#06B6D4", "duration": 0.5, "recharge_countdown": true, "cooldown": 8.0},
+    "W": {"style": "static", "label": "WASD Move Up", "color": "#475569", "brightness": 25},
+    "A": {"style": "static", "label": "WASD Move Left", "color": "#475569", "brightness": 25},
+    "S": {"style": "static", "label": "WASD Move Down", "color": "#475569", "brightness": 25},
+    "D": {"style": "static", "label": "WASD Move Right", "color": "#475569", "brightness": 25},
+    "Space": {"style": "hold_spotlight", "label": "Dodge Roll / Hold Sprint", "color": "#E0F2FE"},
+    "Ctrl": {"style": "hold_spotlight", "label": "Second Skill Bar Swap", "color": "#14B8A6"},
+    "Alt": {"style": "hold_spotlight", "label": "Show Ground Loot / Mod Tiers", "color": "#FBBF24"},
+    "X": {"style": "reactive", "label": "Manual Weapon Set Swap", "color": "#F59E0B", "fade": 0.6}
+  }
+}
+"##).unwrap();
+        let p = &r.profile;
+        assert_eq!(p.name, "Path of Exile 2");
+        assert_eq!(p.processes, vec!["PathOfExileSteam.exe".to_string(), "PathOfExile.exe".to_string()]);
+        assert_eq!(p.light.brightness, 15);
+        let base = |id: &str| p.per_key.iter().find(|(k, _)| k == id).map(|(_, c)| *c);
+        assert_eq!(base("F"), Some([0x26, 0x0D, 0x10]));
+        assert_eq!(base("W"), Some([0x12, 0x15, 0x1a])); // #475569 at 25 %
+        let rk = |id: &str| p.reactive_keys.iter().find(|k| k.id == id).cloned();
+        use crate::reactive::Style;
+        let life = rk("1").unwrap();
+        assert_eq!((life.style, life.duration_ms, life.cooldown_ms), (Some(Style::Flask), Some(2500), None));
+        let guard = rk("R").unwrap();
+        assert_eq!((guard.duration_ms, guard.cooldown_ms), (Some(500), Some(6000)));
+        assert_eq!(rk("Q").unwrap().hot_color, Some([0xF4, 0x3F, 0x5E]));
+        assert_eq!(rk("LCtrl").unwrap().style, Some(Style::Spotlight));
+        assert_eq!(rk("X").unwrap().style, Some(Style::Flash));
+        assert_eq!(p.reactive.fade_ms, 600);
+        assert!(rk("W").unwrap().off && rk("F").unwrap().off, "static and unlisted keys don't react");
+        assert!(p.notes.iter().any(|(k, n)| k == "1" && n == "Life Flask"));
+        // a mistake is reported, nothing imported
+        let bad = parse(r#"{"name": "x", "keys": {"1": {"style": "flask", "duration": "long"}}}"#).unwrap_err();
+        assert!(bad.contains("keys.1.duration"), "{}", bad);
+        let missing = parse(r#"{"name": "x", "keys": {"E": {"style": "flask", "recharge_countdown": true}}}"#).unwrap_err();
+        assert!(missing.contains("cooldown"), "{}", missing);
+    }
+
 }

@@ -138,6 +138,8 @@ pub struct KeyReactive {
     pub cooldown_ms: Option<u32>,
     /// Flask: how long the effect lasts.
     pub duration_ms: Option<u32>,
+    /// Heatmap: the colour it heats up to (default a hot red-orange).
+    pub hot_color: Option<[u8; 3]>,
 }
 
 impl KeyReactive {
@@ -149,7 +151,7 @@ impl KeyReactive {
     }
     /// Says nothing the profile doesn't already: can be dropped.
     pub fn is_inherit(&self) -> bool {
-        !self.off && self.color.is_none() && self.style.is_none() && self.cooldown_ms.is_none() && self.duration_ms.is_none()
+        !self.off && self.color.is_none() && self.style.is_none() && self.cooldown_ms.is_none() && self.duration_ms.is_none() && self.hot_color.is_none()
     }
 }
 
@@ -162,6 +164,8 @@ pub struct Trigger {
     pub cooldown_ms: u32,
     /// Flask: how long the effect lasts (its recharge is cooldown_ms, 0 = none).
     pub duration_ms: u32,
+    /// Heatmap: the colour it heats up to.
+    pub hot: Option<[u8; 3]>,
 }
 
 /// Middle of each key, by LED, in layout units.
@@ -308,7 +312,7 @@ pub struct Glow {
     /// Sparkles waiting to appear: (LED, seconds until it lights, colour).
     pending: Vec<(u8, f32, Option<[u8; 3]>)>,
     /// Heat per LED (0..1) and its colour.
-    heat: HashMap<u8, (f32, Option<[u8; 3]>)>,
+    heat: HashMap<u8, (f32, Option<[u8; 3]>, Option<[u8; 3]>)>,
     /// Latched keys and their colour.
     latches: HashMap<u8, Option<[u8; 3]>>,
     /// Cooldowns: (seconds since the press, length in seconds, colour).
@@ -371,9 +375,15 @@ impl Glow {
     }
 
     pub fn heat_up(&mut self, led: u8, colour: Option<[u8; 3]>) {
-        let h = self.heat.entry(led).or_insert((0.0, colour));
+        self.heat_up_to(led, colour, None);
+    }
+
+    /// Heat a key that heats up to its own `hot` colour.
+    pub fn heat_up_to(&mut self, led: u8, colour: Option<[u8; 3]>, hot: Option<[u8; 3]>) {
+        let h = self.heat.entry(led).or_insert((0.0, colour, hot));
         h.0 = (h.0 + HEAT_STEP).min(1.0);
         h.1 = colour;
+        h.2 = hot;
     }
 
     /// Light a key and 1–2 random neighbours, the neighbours a moment later.
@@ -555,9 +565,9 @@ impl Glow {
             }
             let (t, own) = self.lit(*led, centres);
             let mut lit = mix(out, own.unwrap_or(flash), t);
-            if let Some((h, own)) = self.heat.get(led) {
+            if let Some((h, own, own_hot)) = self.heat.get(led) {
                 let f = own.unwrap_or(flash);
-                let hot = if *h < 0.5 { f } else { mix(f, HOT, (h - 0.5) * 2.0) };
+                let hot = if *h < 0.5 { f } else { mix(f, own_hot.unwrap_or(HOT), (h - 0.5) * 2.0) };
                 let hv = (h * 1.6).min(1.0);
                 if hv > t {
                     lit = mix(out, hot, hv);
@@ -607,7 +617,7 @@ impl Streamer {
                     }
                 }
             }
-            Style::Heatmap => self.glow.heat_up(led, c),
+            Style::Heatmap => self.glow.heat_up_to(led, c, t.hot),
             Style::Sparkle => {
                 let n = std::mem::take(&mut self.neighbours);
                 self.glow.sparkle(led, c, &n);
@@ -707,6 +717,7 @@ pub fn trigger_for(p: &Profile, led: u8) -> Option<Trigger> {
         // a flask only shows a recharge when it has its own
         cooldown_ms: own.and_then(|k| k.cooldown_ms).unwrap_or(if style == Style::Flask { 0 } else { p.reactive.cooldown_ms }),
         duration_ms: own.and_then(|k| k.duration_ms).unwrap_or(DURATION_DEFAULT_MS),
+        hot: own.and_then(|k| k.hot_color),
     })
 }
 
@@ -736,7 +747,7 @@ mod tests {
     }
 
     fn flash() -> Trigger {
-        Trigger { style: Style::Flash, colour: None, cooldown_ms: COOLDOWN_DEFAULT_MS, duration_ms: DURATION_DEFAULT_MS }
+        Trigger { style: Style::Flash, colour: None, cooldown_ms: COOLDOWN_DEFAULT_MS, duration_ms: DURATION_DEFAULT_MS, hot: None }
     }
 
     fn black() -> Vec<(u8, [u8; 3])> {
@@ -835,7 +846,7 @@ mod tests {
     fn lock_keys_resend_the_frame_after_the_press() {
         let t0 = std::time::Instant::now();
         let mut st = Streamer::default();
-        let latch = Trigger { style: Style::Latch, colour: Some([255, 176, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS };
+        let latch = Trigger { style: Style::Latch, colour: Some([255, 176, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS, hot: None };
         st.press(led("Caps"), latch);
         assert!(run(&mut st, t0, 0, 100, &on()).is_some());
         st.press(led("Caps"), latch); // off: the keyboard may miss this frame
@@ -879,7 +890,7 @@ mod tests {
     #[test]
     fn latch_toggles_and_stays() {
         let t0 = std::time::Instant::now();
-        let latch = Trigger { style: Style::Latch, colour: Some([255, 128, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS };
+        let latch = Trigger { style: Style::Latch, colour: Some([255, 128, 0]), cooldown_ms: 0, duration_ms: DURATION_DEFAULT_MS, hot: None };
         let mut st = Streamer::default();
         st.press(led("Caps"), latch);
         st.release(led("Caps"));
@@ -894,7 +905,7 @@ mod tests {
     fn cooldown_pulses_red_then_flashes_ready_then_ends() {
         let t0 = std::time::Instant::now();
         let s = Settings { color: [0, 255, 0], ..on() };
-        let cd = Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 1000, duration_ms: DURATION_DEFAULT_MS };
+        let cd = Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 1000, duration_ms: DURATION_DEFAULT_MS, hot: None };
         let mut st = Streamer::default();
         st.press(led("Q"), cd);
         let counting = colour_of(&run(&mut st, t0, 0, 300, &s).unwrap(), "Q");
@@ -972,7 +983,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let mut st = Streamer::default();
         st.press(led("Caps"), Trigger { style: Style::Latch, ..flash() });
-        st.press(led("Q"), Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 60_000, duration_ms: DURATION_DEFAULT_MS });
+        st.press(led("Q"), Trigger { style: Style::Cooldown, colour: None, cooldown_ms: 60_000, duration_ms: DURATION_DEFAULT_MS, hot: None });
         st.press(led("W"), Trigger { style: Style::Heatmap, ..flash() });
         let f = run(&mut st, t0, 0, 50, &on()).unwrap();
         assert!(["Caps", "Q", "W"].iter().all(|id| colour_of(&f, id) != [0, 0, 0]));

@@ -384,6 +384,41 @@ Every problem in the file is listed at once and nothing changes until it's all v
 with the same name is never overwritten: press **Replace it** (or add `--replace`) to update its
 lighting, colours, reactive keys and links. Its key remaps, notes and macros stay.
 
+### The key-list format
+
+The importer also takes a simpler layout, one entry per key with its own style (times in seconds):
+
+```json
+{
+  "name": "Path of Exile 2",
+  "processes": ["PathOfExileSteam.exe", "PathOfExile.exe"],
+  "base_layer": {"color": "#260D10", "brightness": 15},
+  "keys": {
+    "1": {"style": "flask", "label": "Life Flask", "color": "#EF4444", "duration": 2.5, "recharge_countdown": false},
+    "E": {"style": "flask", "label": "Curse", "color": "#A855F7", "duration": 0.5, "recharge_countdown": true, "cooldown": 4.0},
+    "Q": {"style": "heatmap", "color": "#8B5CF6", "hot_color": "#F43F5E"},
+    "W": {"style": "static", "color": "#475569", "brightness": 25},
+    "Space": {"style": "hold_spotlight", "color": "#E0F2FE"},
+    "X": {"style": "reactive", "color": "#F59E0B", "fade": 0.6}
+  }
+}
+```
+
+- `processes`: switch to this profile while one of these programs runs.
+- `base_layer`: the colour of every key not listed; `brightness` is the keyboard's brightness
+  step, 0–15 (a larger number is read as a percentage).
+- `static`: a fixed colour (`brightness` here is a percentage of it); the key doesn't react.
+- `flask`: lights in its colour and drains over `duration`; with `recharge_countdown` it then
+  counts down `cooldown` before it can be used again.
+- `heatmap`: heats up with presses, towards `hot_color`.
+- `hold_spotlight`: glows while held, the rest of the board dims.
+- `reactive`: flashes and fades over `fade` (keys of this style share one fade time).
+- Any other KludgeKit style by name (`ripple`, `crosshair`, `sparkle`, `latch`, `cooldown`).
+- `label`: the key's note, shown on the keyboard picture.
+
+Keys not listed show the base colour and don't react. `Ctrl`, `Alt` and `Shift` mean the left
+ones. The package has this profile as `example-poe2-profile.json`.
+
 ## Layout files
 
 Each keyboard model is described by a JSON layout file: key positions, labels, key-map slots and

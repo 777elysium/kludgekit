@@ -476,6 +476,7 @@ impl Profile {
                             duration_ms: c.get("duration_ms").and_then(|v| v.int()).map(|n| {
                                 n.clamp(crate::reactive::DURATION_MIN_MS as i64, crate::reactive::DURATION_MAX_MS as i64) as u32
                             }),
+                            hot_color: c.get("hot_color").and_then(|v| v.str()).and_then(parse_color),
                         }).filter(|k| !k.is_inherit()),
                         _ => None,
                     };
@@ -517,7 +518,7 @@ impl Profile {
                 ("keys", Json::Obj(self.reactive_keys.iter().map(|k| {
                     let v = if k.off {
                         Json::Null
-                    } else if k.style.is_none() && k.cooldown_ms.is_none() && k.duration_ms.is_none() && k.color.is_some() {
+                    } else if k.style.is_none() && k.cooldown_ms.is_none() && k.duration_ms.is_none() && k.hot_color.is_none() && k.color.is_some() {
                         json::s(&color_hex(k.color.unwrap())) // the plain form older builds read too
                     } else {
                         let mut f = Vec::new();
@@ -532,6 +533,9 @@ impl Profile {
                         }
                         if let Some(ms) = k.duration_ms {
                             f.push(("duration_ms", json::n(ms as i64)));
+                        }
+                        if let Some(c) = k.hot_color {
+                            f.push(("hot_color", json::s(&color_hex(c))));
                         }
                         json::obj(f)
                     };
@@ -1024,8 +1028,8 @@ mod reactive_settings_tests {
         p.reactive_keys = vec![
             KeyReactive::off("Tab"),
             KeyReactive::colour("W", [0, 229, 255]),
-            KeyReactive { id: "Q".into(), off: false, color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(12_000), duration_ms: None },
-            KeyReactive { id: "1".into(), off: false, color: Some([0, 200, 0]), style: Some(Style::Flask), cooldown_ms: Some(6000), duration_ms: Some(3000) },
+            KeyReactive { id: "Q".into(), off: false, color: Some([255, 0, 0]), style: Some(Style::Cooldown), cooldown_ms: Some(12_000), duration_ms: None, hot_color: None },
+            KeyReactive { id: "1".into(), off: false, color: Some([0, 200, 0]), style: Some(Style::Flask), cooldown_ms: Some(6000), duration_ms: Some(3000), hot_color: None },
             KeyReactive { id: "Caps".into(), style: Some(Style::Latch), ..Default::default() },
         ];
         let back = Profile::from_json(&p.to_json()).unwrap();
