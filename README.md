@@ -211,7 +211,6 @@ of Ocarina of Time), however you start the game:
 | Rest of the bottom row | the time of day: night blue, dawn and dusk orange, day sky blue |
 
 The board flashes red when you're hurt and green when you heal, and pulses red when Link falls.
-Link a profile to `soh.elf` on the Game tab to switch to it while you play.
 
 The game doesn't share this data, so KludgeKit reads it from the game's memory (read-only; it
 recognises the save data by its shape, so game updates don't need new addresses). On Bazzite and
@@ -246,8 +245,7 @@ is read from the game's memory.
 
 The board flashes red when you're hurt, green when you heal and in the HUD colour when you
 enter V.A.T.S., and pulses red while you're dead. The bars move in the game's own steps (37 pips,
-about 3%), and rads update when the radiation around you changes. Link a profile to
-`nvforever` on the Game tab to switch to it while you play.
+about 3%), and rads update when the radiation around you changes.
 
 An NVForever build that sends its HUD state itself (JSON over UDP to `127.0.0.1:41975`, one
 object per message: `hp`, `max_hp`, `ap`, `max_ap`, `rads`, `max_rads`, `in_vats`,
@@ -267,11 +265,8 @@ you start it. KludgeKit never launches it:
 | R | reloading: blinks green after a reload, pulses amber when the magazine is low (a quarter or less), blinks red when it's empty; otherwise it's part of Ashley's bar |
 
 The board flashes red when you're hurt and green when you heal, and pulses red when you die. On
-the title screen and in menus the keyboard shows your profile as usual. Like every game here,
-this draws over whichever profile is on; a profile linked to the game only changes what's
-underneath. KludgeKit learns each
-weapon's full magazine from what it holds (full when you first draw it and after each reload). Link a profile to `bio4.exe`
-on the Game tab to switch to it while you play.
+the title screen and in menus the keyboard shows your profile as usual. KludgeKit learns each
+weapon's full magazine from what it holds (full when you first draw it and after each reload).
 
 The game data is read from the game's memory, like Ship of Harkinian above, so it needs
 **Settings → Game data → Allow KludgeKit to read games** once (Steam starts the game, not KludgeKit).
@@ -281,6 +276,12 @@ addresses. `kludgekit re4 doctor` checks each step while the game runs;
 
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
 in `src/overlay.rs`).
+
+## Game lighting
+
+**Settings → Game data → Show game data on the keys** (on by default) is all there is to it:
+while a supported game runs, its lighting comes on by itself over whichever profile is on, and
+goes when the game closes. Nothing to link or switch.
 
 ## Online games and anti-cheat
 

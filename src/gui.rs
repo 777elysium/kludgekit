@@ -1863,9 +1863,9 @@ impl App {
         ui.add_space(16.0);
         ui.label(RichText::new("Game data").strong());
         ui.add_space(4.0);
-        if ui.checkbox(&mut self.store.settings.game_data, "Show game data on the keys, over whichever profile is on")
-            .on_hover_text("Supported games draw over your colours while they run, whatever the profile; reactive keys stay \
-                on top. Linking a profile to a game on the Game tab only changes the profile underneath.")
+        if ui.checkbox(&mut self.store.settings.game_data, "Show game data on the keys")
+            .on_hover_text("While a supported game runs, its lighting comes on by itself over whichever profile is on, and \
+                goes when the game closes. Reactive keys stay on top.")
             .changed()
         {
             self.save();
@@ -1933,7 +1933,7 @@ impl App {
 
         egui::CollapsingHeader::new("Ship of Harkinian").id_salt("game-soh").show(ui, |ui| {
             help(ui, "Hearts on the number and Q rows, magic on the A row, rupees on the Z row, your tunic on Space and the \
-                time of day on the bottom row. Link a profile to soh.elf on the Game tab to switch to it while you play.");
+                time of day on the bottom row.");
             status_line(ui, last("soh.log", "Not seen yet"));
             if !kludgekit::perm::game_read_allowed() {
                 help(ui, "Without the permission above, start the game from here:");
@@ -1987,14 +1987,13 @@ impl App {
             help(ui, "Read from NVForever's own log while the game runs, nothing to set up. HP on 1\u{2013}0 in your HUD \
                 colour, red and pulsing below a quarter; AP on Q\u{2013}P; rads on A\u{2013}L; the HUD colour on Esc and Backspace \
                 (breathing while the Pip-Boy is open); flashes when you're hurt, healed or enter V.A.T.S.; the board pulses \
-                red when you die. Link a profile to nvforever on the Game tab to switch to it while you play.");
+                red when you die.");
             status_line(ui, last("nvforever.log", "Not seen yet"));
         });
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
             help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
-                she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual. Link a profile \
-                to bio4.exe on the Game tab to switch to it while you play.");
+                she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual.");
             status_line(ui, last("re4.log", "Not seen yet"));
         });
 
