@@ -274,12 +274,15 @@ KludgeKit gets game data in only two ways, and keeps them apart:
      ready, dark red on cooldown; the board pulses dim red while you're dead.
    Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it
    its state).
-2. **Reading memory, only for a fixed list of offline single-player games**: `bio4.exe`,
-   `soh.elf`, `soh.appimage` and `soh`, built into the program. The check sits in front of every
-   memory and memory-map read, so any other program is refused before anything is opened, and
-   there are no custom addresses or settings that could point it at another game.
+2. **Reading memory, only for a fixed list of games checked to have no anti-cheat** (single-player,
+   or co-op without anti-cheat), each with its own reader: `bio4.exe`, `soh.elf`,
+   `soh.appimage` and `soh`, built into the program. The check sits in front of every memory and
+   memory-map read, so any other program is refused before anything is opened, and there are no
+   custom addresses or settings that could point it at another game. A game goes on the list
+   only when it has no anti-cheat and its data can be found reliably (a C program with a stable
+   layout, like these); otherwise it needs the game to send its state (1).
 
-Online games with neither (Path of Exile 2, for example) get nothing read from them at all. Set up
+Games with anti-cheat and neither (Path of Exile 2, for example) get nothing read from them at all. Set up
 a profile yourself with reactive keys (Flask timers on your flask keys, Hold spotlight on
 modifiers, Heatmap on skills), which only use your keyboard's own key reports, and link it to the
 game's program on the Game tab (for Path of Exile 2 on Steam, `PathOfExileSteam.exe`) so it

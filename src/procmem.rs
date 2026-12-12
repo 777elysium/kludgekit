@@ -9,9 +9,11 @@
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 
-/// The only programs whose memory KludgeKit ever opens: offline, single-player games with no
-/// anti-cheat. Anything else (online games especially: Path of Exile 2 and the like) is refused
-/// before /proc/<pid>/mem or its memory map is opened, whatever asks for it. Matched against the
+/// The only programs whose memory KludgeKit ever opens: games checked to have no anti-cheat
+/// (single-player, or co-op without anti-cheat), each with a reader written for it. Anything
+/// else (games with anti-cheat especially: Path of Exile 2 and the like) is refused before
+/// /proc/<pid>/mem or its memory map is opened, whatever asks for it. Adding a game means a
+/// code change here, never a setting. Matched against the
 /// process name, program file and first command-line word, case-insensitively.
 pub const OFFLINE_GAMES: [&str; 4] = ["bio4.exe", "soh.elf", "soh.appimage", "soh"];
 
