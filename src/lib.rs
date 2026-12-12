@@ -18,6 +18,7 @@ pub mod layer;
 pub mod macros;
 pub mod models;
 pub mod netlight;
+pub mod nvlog;
 pub mod overlay;
 pub mod procmem;
 pub mod perm;

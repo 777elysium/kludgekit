@@ -229,6 +229,30 @@ so other apps can't read, say, your browser's memory. Two ways to work with that
 `kludgekit soh doctor` checks every step (permission, process, save data, helper) while the game
 runs; `~/.config/kludgekit/soh.log` says what it's doing.
 
+## NVForever (Fallout: New Vegas)
+
+[NVForever](https://github.com/LootJunkieAzza/NVForever), the open-source New Vegas engine,
+lights the keyboard with nothing to set up: while the engine (`nvforever`) runs, the helper
+follows the game's own log file (`~/.local/share/nvforever/logs`, or your NVForever home's),
+which notes the health and action point bars, V.A.T.S., the Pip-Boy, rads and death. Nothing
+is read from the game's memory.
+
+| Keys | Show |
+| --- | --- |
+| 1–0 | HP in your HUD colour (amber by default), red and pulsing below a quarter |
+| Q–P | Action points |
+| A–L | Rads, against the 1000 of the Pip-Boy's meter |
+| Esc, -, =, Backspace | The HUD colour, breathing while the Pip-Boy is open |
+
+The board flashes red when you're hurt, green when you heal and in the HUD colour when you
+enter V.A.T.S., and pulses red while you're dead. The bars move in the game's own steps (37 pips,
+about 3%), and rads update when the radiation around you changes. Link a profile to
+`nvforever` on the Game tab to switch to it while you play.
+
+An NVForever build that sends its HUD state itself (JSON over UDP to `127.0.0.1:41975`, one
+object per message: `hp`, `max_hp`, `ap`, `max_ap`, `rads`, `max_rads`, `in_vats`,
+`pipboy_open`, `dead`, `hud_color`) is used instead of the log while it sends.
+
 ## Resident Evil 4 (2005)
 
 The Steam release (`bio4.exe`, running under Proton) shows on the keyboard while you play, however
@@ -272,13 +296,6 @@ KludgeKit gets game data in only two ways, and keeps them apart:
      flickers orange while burning. Only your own player, nothing in menus or while spectating.
    - Dota 2: health on 1–0, mana on the Z row, abilities on Q W E D F (R the ultimate): teal when
      ready, dark red on cooldown; the board pulses dim red while you're dead.
-   - NVForever (the Fallout: New Vegas engine) sends its HUD state as JSON over UDP to
-     `127.0.0.1:41975` when started with `NVF_STATE_OUT=1` (a build with its State out
-     feature). HP on 1–0 in the HUD colour (amber by default), red and pulsing below a
-     quarter; AP on Q–P; rads on A–L; the HUD colour on Esc, -, = and Backspace, breathing
-     while the Pip-Boy is open; flashes when you're hurt (red), healed (green) or enter
-     V.A.T.S.; the board pulses red while you're dead. Its lighting goes 2 seconds after the
-     game stops sending. Link a profile to `nvforever` on the Game tab.
    Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it
    its state).
 2. **Reading memory, only for a fixed list of games checked to have no anti-cheat** (single-player,

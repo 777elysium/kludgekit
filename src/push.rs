@@ -11,6 +11,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 41975;
+
+/// When the last message came (ms since the epoch), so the log follower stands aside.
+static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// A game is sending its state now.
+pub fn receiving() -> bool {
+    now_ms().saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) < STALE.as_millis() as u64
+}
 const STALE: Duration = Duration::from_secs(2);
 
 /// NVForever's message (docs/design/state-out.md in its repository).
@@ -90,9 +102,11 @@ pub fn render_nvforever(s: &NvState, t: f32, flash: Option<Flash>, now: Instant)
         }
         return out;
     }
-    let hp = if s.max_hp > 0.0 { s.hp / s.max_hp } else { 0.0 };
-    let hp_colour = if hp < 0.25 { mix([60, 0, 0], RED, pulse(6.0)) } else { s.hud_color };
-    bar(&mut out, &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], hp, hp_colour);
+    if s.max_hp > 0.0 {
+        let hp = s.hp / s.max_hp;
+        let hp_colour = if hp < 0.25 { mix([60, 0, 0], RED, pulse(6.0)) } else { s.hud_color };
+        bar(&mut out, &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], hp, hp_colour);
+    }
     if s.max_ap > 0.0 {
         bar(&mut out, &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"], s.ap / s.max_ap, s.hud_color);
     }
@@ -186,6 +200,7 @@ pub fn serve() {
         }
         let Some(j) = std::str::from_utf8(&buf[..n]).ok().and_then(crate::json::parse) else { continue };
         if let Some(s) = parse_nvforever(&j) {
+            LAST.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
             *latest.lock().unwrap() = Some((s, Instant::now()));
         }
     }
