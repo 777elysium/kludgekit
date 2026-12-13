@@ -20,6 +20,9 @@ pub const IRONCLAD: [u8; 3] = [200, 20, 30];
 pub const SILENT: [u8; 3] = [0, 190, 90];
 pub const DEFECT: [u8; 3] = [30, 90, 230];
 pub const WATCHER: [u8; 3] = [140, 60, 220];
+/// Slay the Spire 2
+pub const REGENT: [u8; 3] = [255, 130, 20];
+pub const NECROBINDER: [u8; 3] = [230, 80, 160];
 const CALM: [u8; 3] = [60, 140, 255];
 const WRATH: [u8; 3] = [255, 70, 0];
 const DIVINITY: [u8; 3] = [255, 210, 60];
@@ -37,6 +40,8 @@ pub fn character_colour(c: Character) -> [u8; 3] {
         Character::Silent => SILENT,
         Character::Defect => DEFECT,
         Character::Watcher => WATCHER,
+        Character::Regent => REGENT,
+        Character::Necrobinder => NECROBINDER,
         Character::Other => [200, 200, 200],
     }
 }
@@ -50,18 +55,58 @@ pub fn card_colour(k: CardType) -> [u8; 3] {
     }
 }
 
+/// A steady pseudo-random number for a key and a moment (fire flicker).
+fn noise(led: u8, n: u32) -> f32 {
+    let mut x = (led as u32).wrapping_mul(2654435761) ^ n.wrapping_mul(40503);
+    x ^= x >> 13;
+    x = x.wrapping_mul(1274126177);
+    (x & 0xFFFF) as f32 / 65535.0
+}
+
+/// Calm: a slow tide of blues rolling across the board.
+pub fn calm(k: &Spot, t: f32) -> [u8; 3] {
+    let wave = 0.5 + 0.5 * (t * 1.1 - k.x * 5.0 + (k.y * 3.0 + t * 0.6).sin()).sin();
+    scale(mix([20, 60, 170], [120, 200, 255], wave), 0.25 + 0.2 * wave)
+}
+
+/// Wrath: flickering fire, hottest at the bottom.
+pub fn wrath(k: &Spot, t: f32) -> [u8; 3] {
+    let f = (t * 14.0) as u32;
+    let flick = noise(k.led, f) * (1.0 - (t * 14.0).fract()) + noise(k.led, f + 1) * (t * 14.0).fract();
+    let heat = (0.25 + 0.75 * k.y) * (0.45 + 0.55 * flick);
+    let c = if heat > 0.6 { mix([255, 90, 0], [255, 200, 40], (heat - 0.6) / 0.4) } else { mix([110, 0, 0], [255, 90, 0], heat / 0.6) };
+    scale(c, 0.3 + 0.35 * heat)
+}
+
+/// Divinity: golden rays turning around the middle.
+pub fn divinity(k: &Spot, t: f32) -> [u8; 3] {
+    let (dx, dy) = (k.x - 0.5, (k.y - 0.5) * 0.45);
+    let angle = dy.atan2(dx);
+    let rays = 0.5 + 0.5 * (angle * 6.0 - t * 1.4).cos();
+    let glow = (1.0 - (dx * dx + dy * dy).sqrt() / 0.55).max(0.0);
+    scale(mix([200, 140, 20], [255, 245, 200], rays * 0.7 + glow * 0.3), 0.3 + 0.35 * rays.max(glow))
+}
+
 /// Layer 1.
-fn base(s: &Snapshot) -> [u8; 3] {
+fn base(tr: &Tracker, s: &Snapshot, k: &Spot, t: f32) -> [u8; 3] {
     if !s.in_combat {
         return scale(CAMPFIRE, LEVEL);
     }
-    let c = match s.stance {
+    match tr.stance {
+        Stance::Calm => calm(k, t),
+        Stance::Wrath => wrath(k, t),
+        Stance::Divinity => divinity(k, t),
+        Stance::Neutral => scale(character_colour(s.character), LEVEL),
+    }
+}
+
+fn stance_colour(st: Stance) -> [u8; 3] {
+    match st {
         Stance::Calm => CALM,
         Stance::Wrath => WRATH,
         Stance::Divinity => DIVINITY,
-        Stance::Neutral => character_colour(s.character),
-    };
-    scale(c, LEVEL)
+        Stance::Neutral => [255, 255, 255],
+    }
 }
 
 /// Layer 2.
@@ -102,6 +147,7 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
     let hit = tr.since(Event::Damage, now, 0.5);
     let heal = tr.since(Event::Heal, now, 1.0);
     let won = tr.since(Event::Victory, now, 1.8);
+    let entered = tr.since(Event::StanceEntered, now, 0.7);
     let low = s.in_game && s.max_hp > 0 && s.hp > 0 && s.hp * 4 < s.max_hp;
     spots().iter().map(|k| {
         let mut c = match dead {
@@ -109,7 +155,7 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
                 let pulse = 0.5 + 0.5 * (t * 1.1 + k.y * 2.0).sin();
                 scale(mix([20, 0, 4], CRIMSON, pulse), (1.0 - since / 4.0).max(0.25))
             }
-            None => key_state(s, k, t).unwrap_or_else(|| base(s)),
+            None => key_state(s, k, t).unwrap_or_else(|| base(tr, s, k, t)),
         };
         if dead.is_none() {
             if s.in_combat && s.block > 0 {
@@ -118,6 +164,13 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
             if low {
                 c = mix(c, CRIMSON, edge(k).powi(3) * (0.35 + 0.35 * (t * 2.0).sin()));
             }
+        }
+        if let Some(age) = entered {
+            // a burst from the middle in the stance's colour
+            let d = ((k.x - 0.5).powi(2) + ((k.y - 0.5) * 0.6).powi(2)).sqrt();
+            let ring = age / 0.7 * 0.7;
+            let a = (-((d - ring) / 0.08).powi(2)).exp() * (1.0 - age / 0.7);
+            c = mix(c, stance_colour(tr.stance), a);
         }
         if let Some(age) = block {
             c = mix(c, mix(SHIELD, [230, 240, 255], k.x), rising(k, age, 0.6, 0.18) * (1.0 - age / 0.8));
@@ -136,7 +189,7 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 }
 
 /// Made-up moments for previews and the Settings test buttons: ironclad, silent, defect,
-/// watcher, calm, wrath, divinity, campfire, block, damage, no-moves, low-hp, heal, victory, death.
+/// watcher, regent, necrobinder, calm, wrath, divinity, campfire, block, damage, no-moves, low-hp, heal, victory, death.
 pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     use crate::gsi::sts::{sample, Snapshot};
     let hand: &[(&str, bool)] = &[("ATTACK", true), ("ATTACK", true), ("SKILL", true), ("POWER", true), ("CURSE", false)];
@@ -144,15 +197,15 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
         Snapshot::from_json(&sample(class, room, combat, hp, block, energy, stance, hand))
     };
     let (before, after) = match scene {
-        "ironclad" | "silent" | "defect" | "watcher" => {
-            let class = match scene { "ironclad" => "IRONCLAD", "silent" => "THE_SILENT", "defect" => "DEFECT", _ => "WATCHER" };
+        "ironclad" | "silent" | "defect" | "watcher" | "regent" | "necrobinder" => {
+            let class = match scene { "ironclad" => "IRONCLAD", "silent" => "THE_SILENT", "defect" => "DEFECT",
+                                      "regent" => "REGENT", "necrobinder" => "NECROBINDER", _ => "WATCHER" };
             let s = snap(class, "MonsterRoom", true, 70, 0, 3, "", hand)?;
             (s.clone(), s)
         }
-        "calm" | "wrath" | "divinity" => {
-            let s = snap("WATCHER", "MonsterRoom", true, 70, 0, 3, scene, hand)?;
-            (s.clone(), s)
-        }
+        // from no stance into one: the burst, then the stance's own effect
+        "calm" | "wrath" | "divinity" => (snap("WATCHER", "MonsterRoom", true, 70, 0, 3, "Neutral", hand)?,
+                                          snap("WATCHER", "MonsterRoom", true, 70, 0, 3, scene, hand)?),
         "campfire" => {
             let s = snap("IRONCLAD", "RestRoom", false, 70, 0, 0, "", &[])?;
             (s.clone(), s)
@@ -202,8 +255,22 @@ mod tests {
     fn base_follows_character_stance_and_room() {
         assert_eq!(at(&preview("ironclad", 0.0).unwrap(), "G"), scale(IRONCLAD, LEVEL));
         assert_eq!(at(&preview("watcher", 0.0).unwrap(), "G"), scale(WATCHER, LEVEL));
-        assert_eq!(at(&preview("wrath", 0.0).unwrap(), "G"), scale(WRATH, LEVEL));
-        assert_eq!(at(&preview("divinity", 0.0).unwrap(), "G"), scale(DIVINITY, LEVEL));
+        // the stances move: blue tide, fire, golden rays
+        for t in [1.0, 2.3, 3.7] {
+            let [r, g, b] = at(&preview("calm", t).unwrap(), "G");
+            assert!(b > r + 30 && b > g, "calm {:?}", [r, g, b]);
+            let [r, g, b] = at(&preview("wrath", t).unwrap(), "G");
+            assert!(r > g + 20 && r > b + 40, "wrath {:?}", [r, g, b]);
+            let [r, g, b] = at(&preview("divinity", t).unwrap(), "G");
+            assert!(r > b + 20 && g > b, "divinity {:?}", [r, g, b]);
+        }
+        assert_ne!(at(&preview("calm", 1.0).unwrap(), "G"), at(&preview("calm", 2.0).unwrap(), "G"), "calm moves");
+        assert_ne!(at(&preview("wrath", 1.0).unwrap(), "G"), at(&preview("wrath", 1.03).unwrap(), "G"), "fire flickers");
+        // entering a stance bursts out from the middle in its colour
+        let burst = |scene: &str| {
+            (0..20).map(|i| preview(scene, i as f32 * 0.03).unwrap()).map(|l| at(&l, "Y")[0] as u32).max().unwrap()
+        };
+        assert!(burst("divinity") > 200);
         assert_eq!(at(&preview("campfire", 0.0).unwrap(), "G"), scale(CAMPFIRE, LEVEL));
     }
 

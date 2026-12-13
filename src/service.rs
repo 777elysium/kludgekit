@@ -524,6 +524,7 @@ pub fn run() -> i32 {
         spawn_restarting("game state integration", crate::gsi::serve);
         spawn_restarting("games that send their state", crate::push::serve);
         spawn_restarting("nvforever log", crate::nvlog::watch_in_helper);
+        spawn_restarting("slay the spire 2", crate::sts2::watch_in_helper);
     }
     // The keyboard's nodes at the last look. When they change to a non-empty set (at login,
     // plugged in, or re-enumerated after sleep under new /dev/hidraw numbers) the whole profile is

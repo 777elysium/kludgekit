@@ -180,8 +180,11 @@ game itself runs natively on Linux):
 The whole board shows the run in three layers:
 
 1. **Character, stance and room:** in a fight, your character's colour at about a quarter
-   (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet), or your stance's (Calm
-   blue, Wrath red-orange, Divinity gold); outside fights a warm campfire gold.
+   (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet, and in Slay the Spire 2
+   Regent amber and Necrobinder rose); outside fights a warm campfire gold. The Watcher's
+   stances have their own effects: **Calm** a slow tide of blues rolling across the board,
+   **Wrath** flickering fire, hottest along the bottom rows, **Divinity** golden rays turning
+   around the middle, each starting with a ring of its colour bursting out from the centre.
 2. **Keys:** your hand on 1–0 (the game's card hotkeys) by card type: attacks red, skills cyan,
    powers gold, status and curses purple, dim when you can't play them. **E** pulses white-gold
    when you're out of moves (no energy or nothing playable). **Q, W, R** are your potion slots,
@@ -192,15 +195,28 @@ The whole board shows the run in three layers:
    to a slow crimson pulse when you die.
 
 CommunicationMod reports the game only when it's waiting for you, so damage taken during the
-enemies' turn shows when your next turn starts. It doesn't send the Watcher's stance; a
-`stance` field on the player is used when something sends one (Calm, Wrath, Divinity). When the
-game closes, the board goes back to your profile.
+enemies' turn shows when your next turn starts. It doesn't send the Watcher's stance, so
+KludgeKit follows it from the cards you play: Eruption, Tantrum, Crescendo and Indignation into
+Wrath; Vigilance, Tranquility, Meditate and Inner Peace into Calm; Empty Body, Empty Fist and
+Empty Mind out of a stance; Blasphemy or reaching ten Mantra into Divinity until your next turn;
+every fight starts with no stance. A `stance` field on the player is used instead when something
+sends one. When the game closes, the board goes back to your profile.
+
+### Slay the Spire 2
+
+Slay the Spire 2 works through the [STS2MCP](https://github.com/Gennadiyev/STS2MCP) mod, which
+serves the game's state on this computer (127.0.0.1, port 15526). Install it and enable it in
+the game's mod settings; the KludgeKit helper notices it within a few seconds of a run starting,
+reads the state ten times a second and lights the same three layers (with Regent and
+Necrobinder colours). KludgeKit only reads (`GET /api/v1/singleplayer`) and never sends the mod
+an action. Single-player runs only; the board goes back to your profile a few seconds after the
+game closes.
 
 **Settings → Game data → Slay the Spire** shows the run as it's read (character, HP, block,
 energy, stance), has test buttons (Switch character, Watcher stances, Gain block, Take damage,
 No moves left, Victory) that play each look for a few seconds, and lists the setup steps and an
 example of the state KludgeKit reads. `kludgekit spire preview SCENE` prints a frame
-(`ironclad`, `silent`, `defect`, `watcher`, `calm`, `wrath`, `divinity`, `campfire`, `block`,
+(`ironclad`, `silent`, `defect`, `watcher`, `regent`, `necrobinder`, `calm`, `wrath`, `divinity`, `campfire`, `block`,
 `damage`, `no-moves`, `low-hp`, `heal`, `victory`, `death`); `~/.config/kludgekit/spire.log` says
 what the connector is doing.
 

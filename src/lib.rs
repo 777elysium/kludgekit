@@ -33,6 +33,7 @@ pub mod service;
 pub mod shutdown;
 pub mod soh;
 pub mod spire;
+pub mod sts2;
 pub mod store;
 #[cfg(target_os = "linux")]
 pub mod tray;

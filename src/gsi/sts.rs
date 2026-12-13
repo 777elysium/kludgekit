@@ -17,6 +17,9 @@ pub enum Character {
     Silent,
     Defect,
     Watcher,
+    /// Slay the Spire 2
+    Regent,
+    Necrobinder,
     Other,
 }
 
@@ -27,6 +30,22 @@ impl Character {
             "THE_SILENT" => Character::Silent,
             "DEFECT" => Character::Defect,
             "WATCHER" => Character::Watcher,
+            "REGENT" => Character::Regent,
+            "NECROBINDER" => Character::Necrobinder,
+            _ => Character::Other,
+        }
+    }
+    /// Slay the Spire 2's character titles ("The Ironclad", "The Regent"…)
+    pub fn from_title(title: &str) -> Character {
+        let t = title.to_ascii_lowercase();
+        let t = t.trim_start_matches("the ").trim();
+        match t {
+            "ironclad" => Character::Ironclad,
+            "silent" => Character::Silent,
+            "defect" => Character::Defect,
+            "watcher" => Character::Watcher,
+            "regent" => Character::Regent,
+            "necrobinder" => Character::Necrobinder,
             _ => Character::Other,
         }
     }
@@ -36,6 +55,8 @@ impl Character {
             Character::Silent => "Silent",
             Character::Defect => "Defect",
             Character::Watcher => "Watcher",
+            Character::Regent => "Regent",
+            Character::Necrobinder => "Necrobinder",
             Character::Other => "?",
         }
     }
@@ -96,10 +117,29 @@ pub enum CardType {
     Curse,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub kind: CardType,
     pub can_play: bool,
+    /// the game's card id ("Eruption", "ClearTheMind"…), lower case without spaces
+    pub id: String,
+}
+
+fn card_id(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
+/// The stance a Watcher card puts you in when played (from the stance it's played in).
+pub fn stance_after(card: &str, now: Stance) -> Option<Stance> {
+    Some(match card {
+        "eruption" | "tantrum" | "crescendo" => Stance::Wrath,
+        "indignation" if now != Stance::Wrath => Stance::Wrath,
+        "vigilance" | "clearthemind" | "tranquility" | "meditate" => Stance::Calm,
+        "innerpeace" if now != Stance::Calm => Stance::Calm,
+        "emptybody" | "emptyfist" | "emptymind" => Stance::Neutral,
+        "blasphemy" => Stance::Divinity,
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +154,12 @@ pub struct Snapshot {
     pub energy: i64,
     /// the most energy seen this turn (CommunicationMod doesn't say the maximum)
     pub max_energy: i64,
-    pub stance: Stance,
+    /// the stance, when the state says it (CommunicationMod doesn't; `Tracker::stance` follows it)
+    pub stance: Option<Stance>,
+    /// the Watcher's Mantra, while she has some
+    pub mantra: Option<i64>,
+    /// the fight's turn number
+    pub turn: i64,
     pub hand: Vec<Card>,
     /// each potion slot: Some(usable) when it holds a potion
     pub potions: Vec<Option<bool>>,
@@ -129,6 +174,86 @@ fn int(v: Option<&Json>) -> i64 {
 
 impl Snapshot {
     /// One CommunicationMod message (`{"in_game": …, "game_state": {…}}`).
+    /// A state from the STS2MCP mod for Slay the Spire 2 (`GET /api/v1/singleplayer`).
+    pub fn from_sts2(j: &Json) -> Option<Snapshot> {
+        let state = j.get("state_type")?.str()?;
+        let mut s = Snapshot::from_json(&crate::json::parse(r#"{"in_game":false}"#)?)?;
+        if state == "menu" {
+            return Some(s);
+        }
+        s.in_game = true;
+        let Some(p) = j.get("player") else { return Some(s) };
+        s.character = Character::from_title(p.get("character").and_then(|v| v.str()).unwrap_or(""));
+        s.hp = int(p.get("hp"));
+        s.max_hp = int(p.get("max_hp"));
+        s.block = int(p.get("block"));
+        s.room = match state {
+            "monster" => Room::Monster,
+            "elite" => Room::Elite,
+            "boss" => Room::Boss,
+            "rest_site" => Room::Rest,
+            "shop" | "fake_merchant" => Room::Shop,
+            "event" => Room::Event,
+            "treasure" => Room::Treasure,
+            _ => Room::Other,
+        };
+        if state == "game_over" {
+            s.game_over = Some(s.hp > 0);
+        }
+        // a slot for each of the belt's spaces; the potions say which they're in
+        let slots = int(p.get("max_potion_slots")).clamp(0, 10) as usize;
+        s.potions = vec![None; slots];
+        if let Some(Json::Arr(ps)) = p.get("potions") {
+            for (i, pot) in ps.iter().enumerate() {
+                let slot = pot.get("slot").and_then(|v| v.int()).map(|n| n as usize).unwrap_or(i);
+                if slot >= s.potions.len() {
+                    s.potions.resize(slot + 1, None);
+                }
+                s.potions[slot] = Some(pot.get("can_use_in_combat").and_then(|v| v.boolean()).unwrap_or(false));
+            }
+        }
+        if let Some(Json::Arr(powers)) = p.get("status") {
+            let id = |pw: &Json| pw.get("id").and_then(|v| v.str()).unwrap_or("").to_ascii_lowercase();
+            s.mantra = powers.iter().find(|pw| id(pw) == "mantra").map(|pw| int(pw.get("amount")));
+            for pw in powers {
+                let st = match id(pw).as_str() {
+                    "calm" | "calmstance" | "calm_stance" => Some(Stance::Calm),
+                    "wrath" | "wrathstance" | "wrath_stance" => Some(Stance::Wrath),
+                    "divinity" | "divinitystance" | "divinity_stance" => Some(Stance::Divinity),
+                    _ => None,
+                };
+                if st.is_some() {
+                    s.stance = st;
+                }
+            }
+        }
+        // the combat-only fields are there while a fight is on (card choices mid-fight too)
+        if p.get("energy").is_some() {
+            s.in_combat = true;
+            s.energy = int(p.get("energy"));
+            s.max_energy = int(p.get("max_energy"));
+            s.turn = j.get("battle").map(|b| int(b.get("round"))).unwrap_or(0);
+            if let Some(Json::Arr(hand)) = p.get("hand") {
+                s.hand = hand.iter().map(|card| Card {
+                    kind: match card.get("type").and_then(|v| v.str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                        "attack" => CardType::Attack,
+                        "power" => CardType::Power,
+                        "status" => CardType::Status,
+                        "curse" => CardType::Curse,
+                        _ => CardType::Skill,
+                    },
+                    can_play: card.get("can_play").and_then(|v| v.boolean()).unwrap_or(false),
+                    id: card_id(card.get("id").and_then(|v| v.str()).unwrap_or("")),
+                }).collect();
+            }
+            if let Some(Json::Arr(orbs)) = p.get("orbs") {
+                s.orbs = orbs.iter().filter_map(|o| o.get("id").and_then(|v| v.str()).map(String::from))
+                    .filter(|id| !id.eq_ignore_ascii_case("empty")).collect();
+            }
+        }
+        Some(s)
+    }
+
     pub fn from_json(j: &Json) -> Option<Snapshot> {
         if j.get("in_game").is_none() && j.get("game_state").is_none() {
             return None;
@@ -143,7 +268,9 @@ impl Snapshot {
             block: 0,
             energy: 0,
             max_energy: 0,
-            stance: Stance::Neutral,
+            stance: None,
+            mantra: None,
+            turn: 0,
             hand: Vec::new(),
             potions: Vec::new(),
             orbs: Vec::new(),
@@ -174,12 +301,17 @@ impl Snapshot {
                     s.max_hp = int(p.get("max_hp")).max(s.max_hp);
                 }
                 // not in CommunicationMod itself; a fork or a test may send it
-                s.stance = Stance::from(p.get("stance").and_then(|v| v.str()).unwrap_or(""));
+                s.stance = p.get("stance").and_then(|v| v.str()).map(Stance::from);
+                if let Some(Json::Arr(powers)) = p.get("powers") {
+                    s.mantra = powers.iter().find(|pw| pw.get("id").and_then(|v| v.str()) == Some("Mantra"))
+                        .map(|pw| int(pw.get("amount")));
+                }
                 if let Some(Json::Arr(orbs)) = p.get("orbs") {
                     s.orbs = orbs.iter().filter_map(|o| o.get("id").and_then(|v| v.str()).map(String::from))
                         .filter(|id| id != "Empty").collect();
                 }
             }
+            s.turn = int(c.get("turn"));
             if let Some(Json::Arr(hand)) = c.get("hand") {
                 s.hand = hand.iter().map(|card| Card {
                     kind: match card.get("type").and_then(|v| v.str()).unwrap_or("") {
@@ -190,6 +322,7 @@ impl Snapshot {
                         _ => CardType::Status,
                     },
                     can_play: card.get("is_playable").and_then(|v| v.boolean()).unwrap_or(false),
+                    id: card_id(card.get("id").and_then(|v| v.str()).unwrap_or("")),
                 }).collect();
             }
         }
@@ -211,6 +344,22 @@ pub enum Event {
     Heal,
     Victory,
     Death,
+    /// you entered a stance (`Tracker::stance` says which)
+    StanceEntered,
+}
+
+/// The card that left the hand between two states (when exactly one did).
+fn played_card(prev: &Snapshot, cur: &Snapshot) -> Option<String> {
+    if cur.hand.len() + 1 != prev.hand.len() {
+        return None;
+    }
+    let mut left: Vec<&str> = prev.hand.iter().map(|c| c.id.as_str()).collect();
+    for c in &cur.hand {
+        if let Some(i) = left.iter().position(|id| *id == c.id) {
+            left.remove(i);
+        }
+    }
+    (left.len() == 1).then(|| left[0].to_string())
 }
 
 pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
@@ -248,11 +397,18 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
     out
 }
 
-#[derive(Default)]
 pub struct Tracker {
     pub last: Option<(Snapshot, Instant)>,
     pub recent: Vec<(Event, Instant)>,
     pub dead_since: Option<Instant>,
+    /// the stance you're in: as the state says, or followed from the cards you play
+    pub stance: Stance,
+}
+
+impl Default for Tracker {
+    fn default() -> Tracker {
+        Tracker { last: None, recent: Vec::new(), dead_since: None, stance: Stance::Neutral }
+    }
 }
 
 impl Tracker {
@@ -268,6 +424,32 @@ impl Tracker {
                 }
                 self.recent.push((e, now));
             }
+            // the stance: what the state says, else followed from the cards played
+            let was = self.stance;
+            let mut stance = self.stance;
+            if !s.in_combat {
+                stance = Stance::Neutral;
+            } else if let Some(said) = s.stance {
+                stance = said;
+            } else {
+                if stance == Stance::Divinity && s.turn > prev.turn {
+                    stance = Stance::Neutral; // Divinity lasts until your next turn
+                }
+                if let Some(card) = played_card(prev, &s) {
+                    if let Some(next) = stance_after(&card, stance) {
+                        stance = next;
+                    }
+                }
+                if prev.mantra.unwrap_or(0) > 0 && s.mantra.is_none() && prev.turn == s.turn {
+                    stance = Stance::Divinity; // ten Mantra become Divinity
+                }
+            }
+            self.stance = stance;
+            if stance != was && stance != Stance::Neutral {
+                self.recent.push((Event::StanceEntered, now));
+            }
+        } else if let Some(said) = s.stance {
+            self.stance = said;
         }
         if s.in_game && s.hp > 0 && s.game_over.is_none() {
             self.dead_since = None;
@@ -289,9 +471,14 @@ impl Tracker {
 /// A CommunicationMod message for tests, previews and the Settings test buttons.
 #[allow(clippy::too_many_arguments)]
 pub fn sample(class: &str, room: &str, combat: bool, hp: i64, block: i64, energy: i64, stance: &str, hand: &[(&str, bool)]) -> Json {
-    let cards: Vec<String> = hand.iter().map(|(t, p)| format!(r#"{{"type":"{}","is_playable":{}}}"#, t, p)).collect();
+    let cards: Vec<String> = hand.iter().map(|(t, p)| {
+        // "SKILL:Vigilance" gives the card an id
+        let (kind, id) = t.split_once(':').unwrap_or((t, ""));
+        format!(r#"{{"type":"{}","is_playable":{},"id":"{}"}}"#, kind, p, id)
+    }).collect();
     let combat_state = if combat {
-        format!(r#","combat_state":{{"player":{{"current_hp":{hp},"max_hp":80,"block":{block},"energy":{energy},"stance":"{stance}",
+        let stance = if stance.is_empty() { String::new() } else { format!(r#""stance":"{}","#, stance) };
+        format!(r#","combat_state":{{"turn":1,"player":{{"current_hp":{hp},"max_hp":80,"block":{block},"energy":{energy},{stance}
           "orbs":[{{"id":"Lightning"}}]}},"hand":[{}],"monsters":[]}}"#, cards.join(","))
     } else {
         String::new()
@@ -311,14 +498,47 @@ mod tests {
         let j = sample("WATCHER", "MonsterRoomBoss", true, 50, 7, 2, "Wrath", &[("ATTACK", true), ("CURSE", false)]);
         let s = Snapshot::from_json(&j).unwrap();
         assert_eq!((s.character, s.room, s.in_combat, s.hp, s.block, s.energy, s.stance),
-                   (Character::Watcher, Room::Boss, true, 50, 7, 2, Stance::Wrath));
-        assert_eq!(s.hand, vec![Card { kind: CardType::Attack, can_play: true }, Card { kind: CardType::Curse, can_play: false }]);
+                   (Character::Watcher, Room::Boss, true, 50, 7, 2, Some(Stance::Wrath)));
+        assert_eq!(s.hand.iter().map(|c| (c.kind, c.can_play)).collect::<Vec<_>>(),
+                   vec![(CardType::Attack, true), (CardType::Curse, false)]);
         assert_eq!(s.potions, vec![Some(true), None, Some(true)]);
         assert_eq!(s.orbs, vec!["Lightning".to_string()]);
         assert!(!s.out_of_moves());
         let none = Snapshot::from_json(&sample("IRONCLAD", "MonsterRoom", true, 50, 0, 0, "", &[("ATTACK", true)])).unwrap();
         assert!(none.out_of_moves(), "no energy");
         assert!(Snapshot::from_json(&crate::json::parse(r#"{"other":1}"#).unwrap()).is_none());
+    }
+
+    #[test]
+    fn follows_the_watchers_stance_from_the_cards_played() {
+        let t0 = Instant::now();
+        let state = |energy: i64, turn: i64, hand: &[(&str, bool)], mantra: Option<i64>| {
+            let mut s = Snapshot::from_json(&sample("WATCHER", "MonsterRoom", true, 60, 0, energy, "", hand)).unwrap();
+            s.turn = turn;
+            s.mantra = mantra;
+            s
+        };
+        let mut tr = Tracker::default();
+        tr.update(state(3, 1, &[("ATTACK:Eruption", true), ("SKILL:Vigilance", true), ("ATTACK:Strike_P", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Neutral);
+        tr.update(state(1, 1, &[("SKILL:Vigilance", true), ("ATTACK:Strike_P", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Wrath, "Eruption");
+        assert!(tr.recent.iter().any(|(e, _)| *e == Event::StanceEntered));
+        tr.update(state(0, 1, &[("ATTACK:Strike_P", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Calm, "Vigilance");
+        tr.update(state(3, 2, &[("SKILL:EmptyMind", true), ("SKILL:Prostrate", true)], Some(8)), t0);
+        tr.update(state(2, 2, &[("SKILL:EmptyMind", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Divinity, "Mantra reached 10");
+        tr.update(state(3, 3, &[("SKILL:EmptyMind", true), ("ATTACK:Strike_P", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Neutral, "Divinity ends next turn");
+        tr.update(state(3, 3, &[("SKILL:Tranquility", true), ("ATTACK:Strike_P", true)], None), t0);
+        tr.update(state(1, 3, &[("ATTACK:Strike_P", true)], None), t0);
+        assert_eq!(tr.stance, Stance::Calm, "Tranquility (ClearTheMind)");
+        // a state that says the stance wins; leaving the fight resets it
+        tr.update(Snapshot::from_json(&sample("WATCHER", "MonsterRoom", true, 60, 0, 1, "Wrath", &[])).unwrap(), t0);
+        assert_eq!(tr.stance, Stance::Wrath);
+        tr.update(Snapshot::from_json(&sample("WATCHER", "MonsterRoom", false, 60, 0, 0, "", &[])).unwrap(), t0);
+        assert_eq!(tr.stance, Stance::Neutral);
     }
 
     #[test]

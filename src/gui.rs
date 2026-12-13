@@ -1925,13 +1925,16 @@ impl App {
 
         egui::CollapsingHeader::new("Slay the Spire").id_salt("game-spire").show(ui, |ui| {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
-            help(ui, "In a fight the board takes your character's colour (Ironclad crimson, Silent emerald, Defect sapphire, \
-                Watcher violet) or your stance's (Calm blue, Wrath red-orange, Divinity gold); outside fights a warm \
-                campfire gold. Your hand on 1\u{2013}0 by card type (red attack, cyan skill, gold power, purple status and \
+            help(ui, "Slay the Spire and Slay the Spire 2. In a fight the board takes your character's colour (Ironclad \
+                crimson, Silent emerald, Defect sapphire, Watcher violet, Regent amber, Necrobinder rose); outside fights a \
+                warm campfire gold. The Watcher's stances have their own effects: Calm a slow blue tide, Wrath flickering \
+                fire, Divinity golden rays turning around the middle, each with a burst of its colour as you enter it. Your hand on 1\u{2013}0 by card type (red attack, cyan skill, gold power, purple status and \
                 curse; dim when unplayable), E pulsing when you're out of moves, Q W R your usable potions. A shield wave \
                 rises when you gain block, the edges bleed red when you're hit and pulse under a quarter HP, an emerald wash \
                 rises when you heal, a golden fanfare when you win a fight, the board fades red when you die.");
-            let (text, good) = match kludgekit::spire::read_status() {
+            let status = [kludgekit::spire::read_status(), kludgekit::sts2::read_status()].into_iter().flatten()
+                .min_by_key(|(_, age)| *age);
+            let (text, good) = match status {
                 Some((j, age)) if age < 600 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
                     let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
                     let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
@@ -1962,8 +1965,8 @@ impl App {
                     kludgekit::profiles::play_test("Slay the Spire test", kludgekit::profiles::sts::preview, scene.to_string(), secs);
                 };
                 if ui.small_button("Switch character").clicked() {
-                    self.sts_test_char = (self.sts_test_char + 1) % 4;
-                    play(["ironclad", "silent", "defect", "watcher"][self.sts_test_char], 3.0);
+                    self.sts_test_char = (self.sts_test_char + 1) % 6;
+                    play(["ironclad", "silent", "defect", "watcher", "regent", "necrobinder"][self.sts_test_char], 3.0);
                 }
                 if ui.small_button("Watcher stances").clicked() {
                     self.sts_test_stance = (self.sts_test_stance + 1) % 3;
@@ -1982,8 +1985,19 @@ impl App {
                     CommunicationMod. CommunicationMod then starts KludgeKit and sends it one JSON state per line whenever the \
                     game waits for you; the lighting ends when the game closes. KludgeKit only ever asks it for \"state\".");
                 ui.label(RichText::new(kludgekit::spire::EXAMPLE_STATE).monospace().small());
-                help(ui, "CommunicationMod doesn't send the Watcher's stance; a \"stance\" on the player (Calm, Wrath, Divinity) \
-                    is used when one is sent.");
+                help(ui, "CommunicationMod doesn't send the Watcher's stance, so KludgeKit follows it from the cards you play \
+                    (Eruption, Tantrum, Crescendo and Indignation into Wrath; Vigilance, Tranquility, Meditate and Inner Peace \
+                    into Calm; the Empty cards out; Blasphemy or ten Mantra into Divinity until your next turn). A \"stance\" \
+                    on the player is used instead when one is sent.");
+            });
+            egui::CollapsingHeader::new(RichText::new("Slay the Spire 2").small()).id_salt("sts2-guide").show(ui, |ui| {
+                help(ui, "Install the STS2MCP mod (github.com/Gennadiyev/STS2MCP) and enable it in the game's mod settings. It \
+                    serves the game's state on this computer (127.0.0.1, port 15526); the KludgeKit helper notices it within a \
+                    few seconds of a run starting and reads it ten times a second. KludgeKit only reads the state and never \
+                    sends the mod an action. Single-player runs only.");
+                let live = kludgekit::sts2::read_status().map(|(_, age)| age < 3).unwrap_or(false);
+                ui.label(RichText::new(if live { "\u{25cf} Reading Slay the Spire 2" } else { "Not seen yet" }).small()
+                    .color(if live { Color32::from_rgb(74, 222, 128) } else { Color32::GRAY }));
             });
         });
 

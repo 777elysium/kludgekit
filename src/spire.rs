@@ -149,11 +149,12 @@ pub fn run() -> i32 {
                             log("receiving the game state");
                             first = false;
                         }
-                        write_status(&s);
                         if let Ok(mut t) = tracker.lock() {
                             let now = Instant::now();
+                            let copy = s.clone();
                             t.0.update(s, now);
                             t.1 = now;
+                            write_status(&copy, t.0.stance);
                         }
                     }
                     None if !line.trim().is_empty() => log(&format!("ignored a message: {}", line.chars().take(120).collect::<String>())),
@@ -210,10 +211,10 @@ pub fn status_path() -> std::path::PathBuf {
     crate::store::config_dir().join("sts_status.json")
 }
 
-fn write_status(s: &crate::gsi::sts::Snapshot) {
+fn write_status(s: &crate::gsi::sts::Snapshot, stance: crate::gsi::sts::Stance) {
     use crate::json::{self, Json};
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let stance = format!("{:?}", s.stance);
+    let stance = format!("{:?}", stance);
     let j = json::obj(vec![("at", json::n(now as i64)), ("in_game", Json::Bool(s.in_game)),
         ("character", json::s(s.character.label())), ("hp", json::n(s.hp)), ("max_hp", json::n(s.max_hp)),
         ("block", json::n(s.block)), ("energy", json::n(s.energy)), ("stance", json::s(&stance)),
@@ -236,7 +237,7 @@ pub mod tests {
         let j = crate::json::parse(EXAMPLE_STATE).unwrap();
         let st = crate::gsi::sts::Snapshot::from_json(&j).unwrap();
         assert_eq!((st.hp, st.block, st.energy, st.hand.len()), (61, 8, 2, 2));
-        assert_eq!(st.stance, crate::gsi::sts::Stance::Wrath);
+        assert_eq!(st.stance, Some(crate::gsi::sts::Stance::Wrath));
     }
 
     use super::*;
