@@ -23,6 +23,7 @@ pub mod overlay;
 pub mod procmem;
 pub mod perm;
 pub mod presets;
+pub mod profiles;
 pub mod protocol;
 pub mod push;
 pub mod re4;

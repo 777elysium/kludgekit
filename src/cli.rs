@@ -39,6 +39,9 @@ Usage:
   kludgekit soh watch                read a Ship of Harkinian that's already running (needs permission)
   kludgekit soh doctor               check each step and say where reading the game stops
   kludgekit gsi setup                tell Counter-Strike 2 and Dota 2 to send their game state to KludgeKit
+  kludgekit gsi config               print CS2's gamestate_integration_kludgekit.cfg (to copy by hand)
+  kludgekit gsi status               what the game state listener last received
+  kludgekit gsi preview SCENE [S]    print CS2's lighting for a made-up moment (live-ct, bomb, headshot…)
   kludgekit re4 watch                show Resident Evil 4 (bio4.exe) health from the running game (the helper does this by itself)
   kludgekit re4 doctor               check each step of reading Resident Evil 4
   kludgekit re4 preview HP MAX [ASHLEY_HP ASHLEY_MAX]   print the keys for a health value
@@ -454,7 +457,34 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                 println!("Dota 2 also needs -gamestateintegration in its Steam launch options. Restart the games to pick it up.");
                 if ok { 0 } else { 1 }
             }
-            _ => fail("use: kludgekit gsi setup".into()),
+            Some("config") => {
+                print!("{}", crate::gsi::cs2_config_text());
+                0
+            }
+            Some("preview") => {
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("live-ct");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::cs2::preview(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
+                    }
+                    None => fail("scenes: live-ct freeze-t low-ammo bomb bomb-kit bomb-late flashed burning kill headshot win damage".into()),
+                }
+            }
+            Some("status") => {
+                println!("listening on 127.0.0.1:{}", crate::gsi::port());
+                match crate::gsi::read_status() {
+                    Some((j, age)) => println!("last data {} s ago: {}", age, j.to_string()),
+                    None => println!("nothing received yet"),
+                }
+                0
+            }
+            _ => fail("use: kludgekit gsi setup | config | status".into()),
         },
         "re4" => match words.get(1).map(|s| s.as_str()) {
             Some("watch") => crate::re4::watch(),

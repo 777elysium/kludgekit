@@ -289,14 +289,33 @@ KludgeKit gets game data in only two ways, and keeps them apart:
 
 1. **The game sends it** (safe in any game). Counter-Strike 2 and Dota 2 have Valve's official
    game state integration: the game POSTs its state to an address named in a
-   `gamestate_integration_*.cfg` file. **Settings → Game data → Counter-Strike 2 and Dota 2 → Set up**
-   (or `kludgekit gsi setup`) writes `gamestate_integration_kludgekit.cfg` into each installed
-   game's cfg folder, pointing at `127.0.0.1:47664` with a token only this install knows; KludgeKit
-   listens on this computer only and ignores posts without the token. Restart the game afterwards;
-   Dota 2 also needs `-gamestateintegration` in its Steam launch options.
-   - CS2: health on 1–0, armour on Q–P, R pulses amber on a low magazine and blinks red when it's
-     empty, a planted bomb pulses on the bottom row, the board goes white while you're flashed and
-     flickers orange while burning. Only your own player, nothing in menus or while spectating.
+   `gamestate_integration_*.cfg` file. **Settings → Game data → Counter-Strike 2 → Write config to
+   CS2** (or `kludgekit gsi setup`, which also does Dota 2) writes `gamestate_integration_kludgekit.cfg`
+   into the game's cfg folder, pointing at `127.0.0.1:34210` (the port is in the same section) with
+   a token only this install knows; KludgeKit listens on this computer only and ignores posts
+   without the token. Restart the game afterwards (and write the config again after changing the
+   port). If CS2 isn't found, a copy is saved in KludgeKit's config folder, and **Copy config text**
+   (or `kludgekit gsi config`) gives the text to paste in yourself. Dota 2 also needs
+   `-gamestateintegration` in its Steam launch options. The section shows whether CS2 is sending,
+   with your team and health; `kludgekit gsi status` says the same.
+   - CS2, in three layers drawn 60 times a second, over the whole board:
+     1. **Team:** steel blue (CT) or warm amber (T) at about a quarter, in a slow breathing
+        wave during freeze time.
+     2. **Keys:** WASD white; R pulsing red when the magazine is under a quarter; E cyan while you
+        carry a defuse kit; 4 in your grenade's colour (red HE, white flash, grey smoke, orange
+        molotov, green decoy), dark without one.
+     3. **Events over the board:** the C4 timer as rings pulsing out from the middle, faster as
+        the 40 s run down, closing in on the middle for the last 10 s; cyan while you have a kit
+        and can still defuse, solid red once it's too late (under 5 s with a kit, 10 s without).
+        White while you're flashed, flickering fire on the bottom row while you burn, a ripple from
+        the middle on a kill, a crosshair through the middle on a headshot, a wave of team colour
+        rising when your team wins the round, a red edge when you take damage.
+     The bomb clock runs smoothly between the game's posts and follows its own countdown. While
+     you're dead or spectating, only the team colour, the bomb and round wins show; in the menu
+     nothing. 15 seconds after the last post (leaving a match, closing CS2) the board goes back to
+     your profile. Reactive keys stay on top. `kludgekit gsi preview bomb` (and `live-ct`,
+     `freeze-t`, `low-ammo`, `bomb-kit`, `bomb-late`, `flashed`, `burning`, `kill`, `headshot`,
+     `win`, `damage`) prints a frame.
    - Dota 2: health on 1–0, mana on the Z row, abilities on Q W E D F (R the ultimate): teal when
      ready, dark red on cooldown; the board pulses dim red while you're dead.
    Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it

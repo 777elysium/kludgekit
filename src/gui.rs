@@ -1964,14 +1964,69 @@ impl App {
             }
         });
 
-        egui::CollapsingHeader::new("Counter-Strike 2 and Dota 2 (official game state)").id_salt("game-gsi").show(ui, |ui| {
-            help(ui, "Valve's game state integration: the game itself sends its state to KludgeKit on this computer, so it's \
-                safe online. CS2: health on 1\u{2013}0, armour on Q\u{2013}P, R for a low or empty magazine, a planted bomb on the \
-                bottom row, white while flashed. Dota 2: health on 1\u{2013}0, mana on the Z row, abilities on Q W E D F R (teal \
-                ready, red on cooldown). Press Set up once, then restart the game; Dota 2 also needs -gamestateintegration in \
-                its Steam launch options.");
+        egui::CollapsingHeader::new("Counter-Strike 2 (official game state)").id_salt("game-cs2").show(ui, |ui| {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live status
+            help(ui, "CS2 sends its state to KludgeKit on this computer (Valve's game state integration, safe online). \
+                The board takes your team colour (steel blue CT, amber T, breathing in freeze time); WASD white, R pulsing \
+                red under a quarter magazine, E cyan with a defuse kit, 4 your grenade; the C4 timer pulses from the middle \
+                (cyan with a kit while you can still defuse, solid red when it's too late), white when flashed, fire on the \
+                bottom row, a ripple on a kill, a crosshair on a headshot, a team-colour wave when your team wins the round.");
             ui.horizontal(|ui| {
-                if ui.button("Set up").on_hover_text("Writes gamestate_integration_kludgekit.cfg into each game's cfg folder").clicked() {
+                if ui.checkbox(&mut self.store.settings.gsi_cs2, "CS2 lighting").changed() && self.save() {
+                    service::restart_helper();
+                }
+                ui.label("Port");
+                let mut port = self.store.settings.gsi_port;
+                let r = ui.add(egui::DragValue::new(&mut port).range(1024..=65535))
+                    .on_hover_text("Where KludgeKit listens on 127.0.0.1. After changing it, write the config again.");
+                if port != self.store.settings.gsi_port {
+                    self.store.settings.gsi_port = port;
+                }
+                if r.lost_focus() || r.drag_stopped() {
+                    if self.save() {
+                        service::restart_helper();
+                    }
+                }
+            });
+            // live status, from the helper
+            let port = self.store.settings.gsi_port;
+            let (text, good) = match kludgekit::gsi::read_status() {
+                Some((j, age)) if age < 15 && j.get("game").and_then(|g| g.str()) == Some("Counter-Strike 2") => {
+                    let team = j.get("team").and_then(|v| v.str()).unwrap_or("");
+                    let hp = j.get("health").and_then(|v| v.int()).unwrap_or(0);
+                    let map = j.get("map").and_then(|v| v.str()).unwrap_or("");
+                    let own = j.get("own").and_then(|v| v.boolean()).unwrap_or(false);
+                    let who = if team.is_empty() { "in the menu".to_string() }
+                              else if own { format!("{} \u{00b7} {} HP", team, hp) }
+                              else { format!("{} \u{00b7} spectating", team) };
+                    (format!("\u{25cf} Connected \u{2014} {} {}", map, who), true)
+                }
+                Some((_, age)) => (format!("Listening on 127.0.0.1:{}; last data {} ago", port,
+                    if age < 120 { format!("{} s", age) } else { format!("{} min", age / 60) }), false),
+                None => (format!("Listening on 127.0.0.1:{}; nothing received yet", port), false),
+            };
+            ui.label(RichText::new(text).small().color(if good { Color32::from_rgb(74, 222, 128) } else { Color32::GRAY }));
+            ui.horizontal(|ui| {
+                if ui.button("Write config to CS2").on_hover_text(
+                    "Writes gamestate_integration_kludgekit.cfg into CS2's game/csgo/cfg folder; restart CS2 after").clicked()
+                {
+                    match kludgekit::gsi::setup_cs2() {
+                        Ok(p) => self.say(format!("Wrote {}. Restart CS2 to pick it up.", p.display()), false),
+                        Err(e) => self.say(e, true),
+                    }
+                }
+                if ui.button("Copy config text").on_hover_text("To paste into the file yourself").clicked() {
+                    ui.ctx().copy_text(kludgekit::gsi::cs2_config_text());
+                    self.say("Copied. Save it as gamestate_integration_kludgekit.cfg in CS2's game/csgo/cfg folder.", false);
+                }
+            });
+        });
+
+        egui::CollapsingHeader::new("Dota 2 (official game state)").id_salt("game-dota").show(ui, |ui| {
+            help(ui, "Health on 1\u{2013}0, mana on the Z row, abilities on Q W E D F R (teal ready, red on cooldown). Press \
+                Set up once, add -gamestateintegration to Dota 2's Steam launch options, then restart the game.");
+            ui.horizontal(|ui| {
+                if ui.button("Set up").on_hover_text("Writes gamestate_integration_kludgekit.cfg into the game's cfg folder").clicked() {
                     let done: Vec<String> = kludgekit::gsi::setup().into_iter().map(|(g, r)| match r {
                         Ok(_) => format!("{}: ready", g.name()),
                         Err(e) => format!("{}: {}", g.name(), e),
