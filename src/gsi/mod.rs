@@ -10,6 +10,7 @@ pub mod cs2;
 pub mod soh;
 pub mod sts;
 pub mod sts2;
+pub mod nvforever;
 mod soh_scenes;
 
 use crate::json::Json;

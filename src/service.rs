@@ -522,7 +522,7 @@ pub fn run() -> i32 {
         spawn_restarting("ship of harkinian", crate::soh::watch_in_helper);
         spawn_restarting("resident evil 4", crate::re4::watch_in_helper);
         spawn_restarting("game state integration", crate::gsi::serve);
-        spawn_restarting("games that send their state", crate::push::serve);
+        spawn_restarting("nvforever", crate::nvforever::serve);
         spawn_restarting("nvforever log", crate::nvlog::watch_in_helper);
         spawn_restarting("slay the spire 2", crate::sts2::watch_in_helper);
     }

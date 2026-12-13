@@ -306,26 +306,56 @@ runs; `~/.config/kludgekit/soh.log` says what it's doing.
 
 ## NVForever (Fallout: New Vegas)
 
-[NVForever](https://github.com/LootJunkieAzza/NVForever), the open-source New Vegas engine,
-lights the keyboard with nothing to set up: while the engine (`nvforever`) runs, the helper
-follows the game's own log file (`~/.local/share/nvforever/logs`, or your NVForever home's),
-which notes the health and action point bars, V.A.T.S., the Pip-Boy, rads and death. Nothing
-is read from the game's memory.
+[NVForever](https://github.com/LootJunkieAzza/NVForever), the open-source New Vegas engine, has
+a provider (`src/gsi/nvforever.rs`) and a three-layer Mojave profile
+(`src/profiles/nvforever.rs`). Nothing is read from the game's memory.
 
-| Keys | Show |
-| --- | --- |
-| 1–0 | HP in your HUD colour (amber by default), red and pulsing below a quarter |
-| Q–P | Action points |
-| A–L | Rads, against the 1000 of the Pip-Boy's meter |
-| Esc, -, =, Backspace | The HUD colour, breathing while the Pip-Boy is open |
+**Sources.** With nothing to set up, while the engine (`nvforever`) runs the helper follows the
+game's own log (`~/.local/share/nvforever/logs`, or your NVForever home's): HP, AP, rads,
+V.A.T.S., the Pip-Boy and the HUD colour. NVForever or a code mod can send fuller state packets,
+which win over the log while they come (two seconds of quiet and the board goes back to the log
+or your profile), as JSON to any of:
 
-The board flashes red when you're hurt, green when you heal and in the HUD colour when you
-enter V.A.T.S., and pulses red while you're dead. The bars move in the game's own steps (37 pips,
-about 3%), and rads update when the radiation around you changes.
+- UDP datagrams to `127.0.0.1:41975`
+- Unix datagrams to `$XDG_RUNTIME_DIR/nvf_gsi.sock`
+- the file `/dev/shm/nvf_gsi.json`, rewritten as it changes
 
-An NVForever build that sends its HUD state itself (JSON over UDP to `127.0.0.1:41975`, one
-object per message: `hp`, `max_hp`, `ap`, `max_ap`, `rads`, `max_rads`, `in_vats`,
-`pipboy_open`, `dead`, `hud_color`) is used instead of the log while it sends.
+```json
+{"hud_color": "Amber", "current_hp": 152, "max_hp": 190, "ap": 61, "max_ap": 85, "rads": 213,
+ "in_vats": false, "pipboy_open": false, "sneaking": true, "hidden_status": "Caution",
+ "weapon_clip": 3, "weapon_max_clip": 13, "is_reloading": false, "is_melee_or_unarmed": false,
+ "hotkeys": [true, true, false, true, false, false, false, true],
+ "level": 7, "kills": 41, "crits": 9, "dead": false}
+```
+
+Every field is optional except `current_hp`. `hud_color` is `Amber`, `Green`, `Blue`, `White`,
+`"#rrggbb"` or `[r, g, b]`; `hidden_status` is `Hidden`, `Caution` or `Danger`; rads run
+0–1000. A rise in `level`, `kills` or `crits` (or `"crit": true` / `"kill": true` in one
+packet) plays its effect. NVForever's earlier `"game": "nvforever"` messages still work.
+
+**The board**, in three layers:
+
+1. **Pip-Boy and stealth:** everything in your HUD colour (Pip-Boy amber `#ffb000`, phosphor
+   green `#1aff80`, blue, white or your own) at about a quarter. Sneaking shifts it: dim
+   stealthy olive-amber when [HIDDEN], pulsing yellow on [CAUTION], a sharp crimson tint on
+   [DANGER]. With the Pip-Boy open it brightens, with a CRT scanline rolling down.
+2. **Keys:** WASD crisp white over the HUD colour, Tab glowing Pip-Boy, your assigned hotkeys
+   on 1–8. V pulses when you have half your AP or more; in V.A.T.S. it and the targeting
+   cluster in the middle flood phosphor green. R strobes amber-red when your gun is empty or
+   reloading.
+3. **Events:** crimson edges when you're hit and a heartbeat on them under a quarter HP; toxic
+   lime speckles drifting over the upper-right keys above 400 rads; an emerald-amber wash
+   rising from the space bar when you heal; a Vault-Tec gold-and-blue sweep when you level up;
+   a white-gold flash from the middle on a critical or a kill; a slow crimson fade when you die.
+
+From the log alone the stealth, R, hotkey, level and kill effects stay off (the log doesn't
+note them), and the bars move in the game's own steps (37 pips, about 3%).
+
+**Settings → Game data → NVForever** shows what's being read (HP, AP, rads, V.A.T.S., stealth,
+magazine, level, and the source), has a test button for each look, and shows the packet
+format. `kludgekit nvforever preview SCENE [SECONDS]` prints a frame (`amber`, `green`,
+`pipboy`, `vats`, `danger-stealth`, `low-ammo`, `rads`, `damage`, `low-hp`, `heal`,
+`level-up`, `crit`, `death`).
 
 ## Resident Evil 4 (2005)
 

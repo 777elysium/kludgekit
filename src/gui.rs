@@ -2190,11 +2190,80 @@ impl App {
         });
 
         egui::CollapsingHeader::new("NVForever (Fallout: New Vegas)").id_salt("game-nvforever").show(ui, |ui| {
-            help(ui, "Read from NVForever's own log while the game runs, nothing to set up. HP on 1\u{2013}0 in your HUD \
-                colour, red and pulsing below a quarter; AP on Q\u{2013}P; rads on A\u{2013}L; the HUD colour on Esc and Backspace \
-                (breathing while the Pip-Boy is open); flashes when you're hurt, healed or enter V.A.T.S.; the board pulses \
-                red when you die.");
-            status_line(ui, last("nvforever.log", "Not seen yet"));
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "The board in your HUD colour (Pip-Boy amber or phosphor green) at about a quarter; brighter with a \
+                rolling scanline while the Pip-Boy is open; when sneaking, dim olive when [HIDDEN], pulsing yellow on \
+                [CAUTION], crimson on [DANGER]. WASD white, Tab Pip-Boy glow, your assigned hotkeys on 1\u{2013}8, V pulsing \
+                when you have half your AP, V and the middle keys flooding green in V.A.T.S., R strobing when your gun is \
+                empty or reloading. Crimson edges when hit and a heartbeat under a quarter HP, lime speckles in the upper \
+                right above 400 rads, a healing wash from the space bar, a Vault-Tec gold-and-blue sweep on a level up, a \
+                white flash on a critical or a kill, and a slow crimson fade when you die.");
+            match kludgekit::nvforever::read_status() {
+                Some((j, age)) if age < 3 => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let b = |k: &str| j.get(k).and_then(|v| v.boolean()).unwrap_or(false);
+                    let mut text = format!("\u{25cf} HP {}/{} \u{00b7} AP {}/{} \u{00b7} {} rads \u{00b7} HUD {}",
+                                           n("hp"), n("max_hp"), n("ap"), n("max_ap"), n("rads"), s("hud"));
+                    if b("in_vats") {
+                        text += " \u{00b7} V.A.T.S.";
+                    }
+                    if b("pipboy_open") {
+                        text += " \u{00b7} Pip-Boy open";
+                    }
+                    if j.get("stealth").is_some() {
+                        text += &format!(" \u{00b7} {}", s("stealth"));
+                    }
+                    if j.get("clip").is_some() {
+                        text += &format!(" \u{00b7} clip {}", s("clip"));
+                    }
+                    if j.get("level").is_some() {
+                        text += &format!(" \u{00b7} level {}", n("level"));
+                    }
+                    if b("dead") {
+                        text += " \u{00b7} dead";
+                    }
+                    text += &format!("  (from the {})", s("source"));
+                    ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                _ => status_line(ui, last("nvforever.log", "Not seen yet")),
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::nvforever::SCENES {
+                    let (label, secs) = match scene {
+                        "amber" => ("Amber HUD", 3.0),
+                        "green" => ("Green HUD", 3.0),
+                        "pipboy" => ("Pip-Boy", 3.0),
+                        "vats" => ("V.A.T.S.", 3.0),
+                        "danger-stealth" => ("Danger stealth", 3.0),
+                        "low-ammo" => ("Low ammo", 3.0),
+                        "rads" => ("Rads", 4.0),
+                        "damage" => ("Damage", 1.5),
+                        "low-hp" => ("Low HP", 3.0),
+                        "heal" => ("Heal", 2.0),
+                        "level-up" => ("Level up", 3.0),
+                        "crit" => ("Critical / kill", 1.5),
+                        _ => ("Death", 4.0),
+                    };
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("NVForever test", kludgekit::profiles::nvforever::preview, scene.to_string(), secs);
+                    }
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("nvf-guide").show(ui, |ui| {
+                help(ui, "With no setup, KludgeKit follows NVForever's own log while the engine runs: HP, AP, rads, \
+                    V.A.T.S., the Pip-Boy and the HUD colour. Stealth, the weapon's magazine, hotkeys, level and kills need \
+                    NVForever or a code mod to send state packets. Send each one as JSON to any of these and it wins over \
+                    the log; when they stop for two seconds the board goes back to the log or your profile:");
+                ui.label(RichText::new(format!("UDP datagrams to 127.0.0.1:{}\nUnix datagrams to {}\nthe file {} (rewritten as it changes)",
+                    kludgekit::gsi::nvforever::UDP_PORT, kludgekit::nvforever::socket_path().display(),
+                    kludgekit::gsi::nvforever::SHM_PATH)).monospace().small());
+                help(ui, "Every field is optional except current_hp. hud_color is Amber, Green, Blue, White, \"#rrggbb\" or \
+                    [r, g, b]; hidden_status is Hidden, Caution or Danger; rads run 0\u{2013}1000; hotkeys are 1\u{2013}8 in order. A \
+                    rise in level, kills or crits (or \"crit\": true / \"kill\": true) plays its effect.");
+                ui.label(RichText::new(kludgekit::gsi::nvforever::EXAMPLE).monospace().small());
+            });
         });
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {

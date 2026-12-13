@@ -10,10 +10,10 @@
 //! - `player controls: all held, the player is dead`;
 //! - `radiation: … rads 212.4` (when the radiation around you changes).
 //!
-//! The lighting is NVForever's from `push` (the same keys as its State out messages).
+//! The states go to `crate::nvforever`, which draws them with `profiles::nvforever` (packets
+//! from the game or a mod win over the log).
 
-use crate::push::{flash_for, render_nvforever, NvState, AMBER};
-use crate::spire::Flash;
+use crate::gsi::nvforever::{HudColor, Snapshot, AMBER};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -78,11 +78,11 @@ fn rgb_after(line: &str, key: &str) -> Option<[u8; 3]> {
 }
 
 /// Applies one log line; true if it changed something.
-pub fn apply(s: &mut NvState, line: &str) -> bool {
+pub fn apply(s: &mut Snapshot, line: &str) -> bool {
     if line.contains("interface colours: HUD ") {
         // logged whenever the HUD or Pip-Boy colour setting changes
         if let Some(c) = rgb_after(line, "interface colours: HUD ") {
-            s.hud_color = c;
+            s.hud = HudColor::Custom(c);
             return true;
         }
     } else if let Some(i) = line.find("hud: bars health ") {
@@ -166,13 +166,9 @@ fn follow(path: &Path, pid: i32, home: &Path) {
     let Ok(mut f) = std::fs::File::open(path) else { return };
     let colour = std::fs::read_to_string(home.join("NVForever.ini")).map(|t| hud_colour(&t)).unwrap_or(AMBER);
     // NVForever only logs a bar when it changes, so both start full until it does
-    let mut s = NvState { hp: 1.0, max_hp: 1.0, ap: 1.0, max_ap: 1.0, rads: 0.0, max_rads: 1000.0, in_vats: false,
-                          pipboy_open: false, dead: false, hud_color: colour };
-    let sender = crate::overlay::Sender::new("NVForever");
-    let start = Instant::now();
+    let mut s = Snapshot { hud: HudColor::Custom(colour), ..Snapshot::default() };
     let mut pos = 0u64;
     let mut partial = String::new();
-    let mut flash: Option<Flash> = None;
     let mut seen = false;
     let mut last_alive = Instant::now();
     loop {
@@ -181,21 +177,12 @@ fn follow(path: &Path, pid: i32, home: &Path) {
         if len > pos && f.seek(SeekFrom::Start(pos)).is_ok() {
             let mut buf = Vec::new();
             if Read::by_ref(&mut f).take(len - pos).read_to_end(&mut buf).is_ok() {
-                // the lines already there build the state without flashing
-                let catching_up = pos == 0;
                 pos += buf.len() as u64;
                 partial.push_str(&String::from_utf8_lossy(&buf));
+                // all the lines read so far make one state (the backlog doesn't flash)
                 while let Some(i) = partial.find('\n') {
                     let line: String = partial.drain(..=i).collect();
-                    let before = s.clone();
-                    if apply(&mut s, &line) {
-                        seen = true;
-                        if !catching_up {
-                            if let Some(c) = flash_for(&before, &s) {
-                                flash = Some(Flash(c, now));
-                            }
-                        }
-                    }
+                    seen |= apply(&mut s, &line);
                 }
             }
         }
@@ -205,23 +192,20 @@ fn follow(path: &Path, pid: i32, home: &Path) {
                 break;
             }
         }
-        // a game that sends its own state (NVF_STATE_OUT) wins
-        if seen && !crate::push::receiving() {
-            sender.send(&render_nvforever(&s, start.elapsed().as_secs_f32(), flash, now));
+        if seen {
+            crate::nvforever::from_log(Some(s.clone()));
         }
         std::thread::sleep(Duration::from_millis(33));
     }
-    if seen {
-        sender.send(&[]);
-    }
+    crate::nvforever::from_log(None);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fresh() -> NvState {
-        NvState { hp: 0.0, max_hp: 0.0, ap: 0.0, max_ap: 0.0, rads: 0.0, max_rads: 1000.0, in_vats: false, pipboy_open: false, dead: false, hud_color: AMBER }
+    fn fresh() -> Snapshot {
+        Snapshot { hp: 0.0, max_hp: 0.0, ap: 0.0, max_ap: 0.0, ..Snapshot::default() }
     }
 
     #[test]
@@ -255,7 +239,7 @@ mod tests {
     fn colour_changes_from_the_log() {
         let mut s = fresh();
         assert!(apply(&mut s, "2026  INFO nvf_play::ui_colour: interface colours: HUD [26, 255, 128], Pip-Boy [255, 182, 66]"));
-        assert_eq!(s.hud_color, [26, 255, 128]);
+        assert_eq!(s.hud, HudColor::Custom([26, 255, 128]));
     }
 
     #[test]
