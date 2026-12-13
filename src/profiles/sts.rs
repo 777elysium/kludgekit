@@ -20,19 +20,17 @@ pub const IRONCLAD: [u8; 3] = [200, 20, 30];
 pub const SILENT: [u8; 3] = [0, 190, 90];
 pub const DEFECT: [u8; 3] = [30, 90, 230];
 pub const WATCHER: [u8; 3] = [140, 60, 220];
-/// Slay the Spire 2
-pub const REGENT: [u8; 3] = [255, 130, 20];
-pub const NECROBINDER: [u8; 3] = [230, 80, 160];
 const CALM: [u8; 3] = [60, 140, 255];
 const WRATH: [u8; 3] = [255, 70, 0];
 const DIVINITY: [u8; 3] = [255, 210, 60];
 const CAMPFIRE: [u8; 3] = [255, 160, 50];
-const CRIMSON: [u8; 3] = [200, 0, 30];
-const SHIELD: [u8; 3] = [120, 190, 255];
-const GOLD: [u8; 3] = [255, 190, 30];
-const LEVEL: f32 = 0.25;
-const HAND: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
-const POTIONS: [&str; 3] = ["Q", "W", "R"];
+pub const CRIMSON: [u8; 3] = [200, 0, 30];
+pub const SHIELD: [u8; 3] = [120, 190, 255];
+pub const GOLD: [u8; 3] = [255, 190, 30];
+pub const POTION: [u8; 3] = [230, 110, 255];
+pub const LEVEL: f32 = 0.25;
+pub const HAND: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+pub const POTIONS: [&str; 3] = ["Q", "W", "R"];
 
 pub fn character_colour(c: Character) -> [u8; 3] {
     match c {
@@ -40,8 +38,6 @@ pub fn character_colour(c: Character) -> [u8; 3] {
         Character::Silent => SILENT,
         Character::Defect => DEFECT,
         Character::Watcher => WATCHER,
-        Character::Regent => REGENT,
-        Character::Necrobinder => NECROBINDER,
         Character::Other => [200, 200, 200],
     }
 }
@@ -109,32 +105,76 @@ fn stance_colour(st: Stance) -> [u8; 3] {
     }
 }
 
-/// Layer 2.
-fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
+/// Layer 2, shared with Slay the Spire 2: the hand on 1–0, potions on Q W R, E when you're out
+/// of moves.
+pub fn hand_and_potions(hand: &[crate::gsi::sts::Card], potions: &[Option<bool>], out_of_moves: bool, k: &Spot, t: f32) -> Option<[u8; 3]> {
     if let Some(i) = HAND.iter().position(|id| *id == k.id) {
-        return s.hand.get(i).map(|c| if c.can_play { card_colour(c.kind) } else { scale(card_colour(c.kind), 0.18) });
+        return hand.get(i).map(|c| if c.can_play { card_colour(c.kind) } else { scale(card_colour(c.kind), 0.18) });
     }
     if let Some(i) = POTIONS.iter().position(|id| *id == k.id) {
-        return match s.potions.get(i) {
-            Some(Some(true)) => Some([230, 110, 255]),
+        return match potions.get(i) {
+            Some(Some(true)) => Some(POTION),
             _ => None,
         };
     }
-    if k.id == "E" && s.out_of_moves() {
+    if k.id == "E" && out_of_moves {
         return Some(mix([60, 50, 20], [255, 240, 180], 0.5 + 0.5 * (t * 4.0).sin()));
     }
     None
 }
 
+fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
+    hand_and_potions(&s.hand, &s.potions, s.out_of_moves(), k, t)
+}
+
 /// How close a key is to the board's edge (1 on the edge).
-fn edge(k: &Spot) -> f32 {
+pub fn edge(k: &Spot) -> f32 {
     ((k.x - 0.5).abs() * 2.0).max((k.y - 0.5).abs() * 2.0)
 }
 
 /// A band rising from the bottom row to the top over `secs`, `age` seconds in.
-fn rising(k: &Spot, age: f32, secs: f32, width: f32) -> f32 {
+pub fn rising(k: &Spot, age: f32, secs: f32, width: f32) -> f32 {
     let front = 1.1 - age / secs * 1.3;
     (-((k.y - front) / width).powi(2)).exp()
+}
+
+/// After death: a slow crimson pulse that fades over four seconds.
+pub fn death(k: &Spot, t: f32, since: f32) -> [u8; 3] {
+    let pulse = 0.5 + 0.5 * (t * 1.1 + k.y * 2.0).sin();
+    scale(mix([20, 0, 4], CRIMSON, pulse), (1.0 - since / 4.0).max(0.25))
+}
+
+/// What layer 3 draws over a key (both games): the state and how long ago each event was.
+pub struct Fx {
+    pub dead: bool,
+    pub armoured: bool,
+    pub low: bool,
+    pub block: Option<f32>,
+    pub hit: Option<f32>,
+    pub heal: Option<f32>,
+}
+
+/// Layer 3's shared shaders: a faint shield border while you have block, the low-HP edge pulse,
+/// the rising steel-blue shield wave, the crimson edge bleed and the rising emerald heal wash.
+pub fn combat_fx(mut c: [u8; 3], k: &Spot, t: f32, fx: &Fx) -> [u8; 3] {
+    if !fx.dead {
+        if fx.armoured {
+            c = mix(c, SHIELD, edge(k).powi(4) * 0.45);
+        }
+        if fx.low {
+            c = mix(c, CRIMSON, edge(k).powi(3) * (0.35 + 0.35 * (t * 2.0).sin()));
+        }
+    }
+    if let Some(age) = fx.block {
+        c = mix(c, mix(SHIELD, [230, 240, 255], k.x), rising(k, age, 0.6, 0.18) * (1.0 - age / 0.8));
+    }
+    if let Some(age) = fx.hit {
+        c = mix(c, CRIMSON, edge(k).powi(2) * (1.0 - age / 0.5));
+    }
+    if let Some(age) = fx.heal {
+        c = mix(c, [0, 220, 110], rising(k, age, 0.8, 0.25) * (1.0 - age / 1.0));
+    }
+    c
 }
 
 pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
@@ -149,37 +189,19 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
     let won = tr.since(Event::Victory, now, 1.8);
     let entered = tr.since(Event::StanceEntered, now, 0.7);
     let low = s.in_game && s.max_hp > 0 && s.hp > 0 && s.hp * 4 < s.max_hp;
+    let fx = Fx { dead: dead.is_some(), armoured: s.in_combat && s.block > 0, low, block, hit, heal };
     spots().iter().map(|k| {
         let mut c = match dead {
-            Some(since) => {
-                let pulse = 0.5 + 0.5 * (t * 1.1 + k.y * 2.0).sin();
-                scale(mix([20, 0, 4], CRIMSON, pulse), (1.0 - since / 4.0).max(0.25))
-            }
+            Some(since) => death(k, t, since),
             None => key_state(s, k, t).unwrap_or_else(|| base(tr, s, k, t)),
         };
-        if dead.is_none() {
-            if s.in_combat && s.block > 0 {
-                c = mix(c, SHIELD, edge(k).powi(4) * 0.45); // armoured: a faint shield border
-            }
-            if low {
-                c = mix(c, CRIMSON, edge(k).powi(3) * (0.35 + 0.35 * (t * 2.0).sin()));
-            }
-        }
+        c = combat_fx(c, k, t, &fx);
         if let Some(age) = entered {
             // a burst from the middle in the stance's colour
             let d = ((k.x - 0.5).powi(2) + ((k.y - 0.5) * 0.6).powi(2)).sqrt();
             let ring = age / 0.7 * 0.7;
             let a = (-((d - ring) / 0.08).powi(2)).exp() * (1.0 - age / 0.7);
             c = mix(c, stance_colour(tr.stance), a);
-        }
-        if let Some(age) = block {
-            c = mix(c, mix(SHIELD, [230, 240, 255], k.x), rising(k, age, 0.6, 0.18) * (1.0 - age / 0.8));
-        }
-        if let Some(age) = hit {
-            c = mix(c, CRIMSON, edge(k).powi(2) * (1.0 - age / 0.5));
-        }
-        if let Some(age) = heal {
-            c = mix(c, [0, 220, 110], rising(k, age, 0.8, 0.25) * (1.0 - age / 1.0));
         }
         if let Some(age) = won {
             c = mix(c, GOLD, rising(k, age, 1.2, 0.22) * (1.0 - (age - 1.2).max(0.0) / 0.6));
@@ -189,7 +211,7 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 }
 
 /// Made-up moments for previews and the Settings test buttons: ironclad, silent, defect,
-/// watcher, regent, necrobinder, calm, wrath, divinity, campfire, block, damage, no-moves, low-hp, heal, victory, death.
+/// watcher, calm, wrath, divinity, campfire, block, damage, no-moves, low-hp, heal, victory, death.
 pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     use crate::gsi::sts::{sample, Snapshot};
     let hand: &[(&str, bool)] = &[("ATTACK", true), ("ATTACK", true), ("SKILL", true), ("POWER", true), ("CURSE", false)];
@@ -197,9 +219,8 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
         Snapshot::from_json(&sample(class, room, combat, hp, block, energy, stance, hand))
     };
     let (before, after) = match scene {
-        "ironclad" | "silent" | "defect" | "watcher" | "regent" | "necrobinder" => {
-            let class = match scene { "ironclad" => "IRONCLAD", "silent" => "THE_SILENT", "defect" => "DEFECT",
-                                      "regent" => "REGENT", "necrobinder" => "NECROBINDER", _ => "WATCHER" };
+        "ironclad" | "silent" | "defect" | "watcher" => {
+            let class = match scene { "ironclad" => "IRONCLAD", "silent" => "THE_SILENT", "defect" => "DEFECT", _ => "WATCHER" };
             let s = snap(class, "MonsterRoom", true, 70, 0, 3, "", hand)?;
             (s.clone(), s)
         }

@@ -3,6 +3,7 @@
 pub mod cs2;
 pub mod soh;
 pub mod sts;
+pub mod sts2;
 
 /// Every key with its middle in 0–1 board coordinates (x left to right, y top to bottom).
 #[derive(Clone, Copy, Debug)]

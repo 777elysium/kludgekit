@@ -180,8 +180,8 @@ game itself runs natively on Linux):
 The whole board shows the run in three layers:
 
 1. **Character, stance and room:** in a fight, your character's colour at about a quarter
-   (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet, and in Slay the Spire 2
-   Regent amber and Necrobinder rose); outside fights a warm campfire gold. The Watcher's
+   (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet); outside fights a warm
+   campfire gold. The Watcher's
    stances have their own effects: **Calm** a slow tide of blues rolling across the board,
    **Wrath** flickering fire, hottest along the bottom rows, **Divinity** golden rays turning
    around the middle, each starting with a ring of its colour bursting out from the centre.
@@ -202,23 +202,62 @@ Empty Mind out of a stance; Blasphemy or reaching ten Mantra into Divinity until
 every fight starts with no stance. A `stance` field on the player is used instead when something
 sends one. When the game closes, the board goes back to your profile.
 
-### Slay the Spire 2
-
-Slay the Spire 2 works through the [STS2MCP](https://github.com/Gennadiyev/STS2MCP) mod, which
-serves the game's state on this computer (127.0.0.1, port 15526). Install it and enable it in
-the game's mod settings; the KludgeKit helper notices it within a few seconds of a run starting,
-reads the state ten times a second and lights the same three layers (with Regent and
-Necrobinder colours). KludgeKit only reads (`GET /api/v1/singleplayer`) and never sends the mod
-an action. Single-player runs only; the board goes back to your profile a few seconds after the
-game closes.
-
 **Settings → Game data → Slay the Spire** shows the run as it's read (character, HP, block,
 energy, stance), has test buttons (Switch character, Watcher stances, Gain block, Take damage,
 No moves left, Victory) that play each look for a few seconds, and lists the setup steps and an
 example of the state KludgeKit reads. `kludgekit spire preview SCENE` prints a frame
-(`ironclad`, `silent`, `defect`, `watcher`, `regent`, `necrobinder`, `calm`, `wrath`, `divinity`, `campfire`, `block`,
+(`ironclad`, `silent`, `defect`, `watcher`, `calm`, `wrath`, `divinity`, `campfire`, `block`,
 `damage`, `no-moves`, `low-hp`, `heal`, `victory`, `death`); `~/.config/kludgekit/spire.log` says
 what the connector is doing.
+
+### Slay the Spire 2
+
+Slay the Spire 2 has its own provider (`src/gsi/sts2.rs`) and profile (`src/profiles/sts2.rs`),
+sharing the first game's hand, potion and event shaders. The helper looks for the game every few
+seconds and follows the first source that answers, ten times a second:
+
+1. **A companion mod** writing `/dev/shm/sts2_gsi.json` (used while the file keeps changing):
+
+   ```json
+   {"character": "THE_REGENT", "room_type": "Combat", "in_combat": true,
+    "current_hp": 61, "max_hp": 75, "block": 5, "energy": 2, "max_energy": 3,
+    "stars": 3, "sovereign_blade": 18,
+    "osty_hp": 12, "osty_max_hp": 15, "osty_alive": true,
+    "orbs": ["Lightning", "Frost"], "orb_slots": 3,
+    "hand": [{"type": "Attack", "can_play": true}],
+    "potions": [true, null, false], "game_over": null}
+   ```
+
+   `character` is `IRONCLAD`, `THE_SILENT`, `DEFECT`, `THE_REGENT` or `THE_NECROBINDER`;
+   `room_type` is `Combat`, `Elite`, `Boss`, `Campfire`/`Rest`, `Shop`, `Event` or `Treasure`.
+2. **[STS2MCP](https://github.com/Gennadiyev/STS2MCP)** on 127.0.0.1:15526. Install it and
+   enable it in the game's mod settings. KludgeKit only reads it (`GET /api/v1/singleplayer`)
+   and never sends an action; single-player runs only.
+3. **The run save** (`current_run.save`), only while the game runs and nothing else answers:
+   character and HP between rooms. This one is a best guess at the save's layout and untested.
+
+The board, in three layers:
+
+1. **Character and room**, about a quarter bright and slowly moving: Ironclad forged
+   crimson-charcoal, Silent deep forest emerald, Defect electric sapphire-cyan, Regent royal
+   blue with twinkling gold stars, Necrobinder bone-violet drifting into teal; warm amber-gold
+   at a campfire or in a shop.
+2. **Keys:** the hand on 1–0, E when you're out of moves and potions on Q W R, as in the first
+   game. The Regent's Stars light **Y U I O** gold (all four twinkle past four), the Defect's
+   orbs light **Y U I O P** in their colours (Lightning yellow, Frost ice blue, Dark violet,
+   Glass white, Plasma pink; empty slots faint), and **Tab** breathes teal while the
+   Necrobinder's Osty is alive.
+3. **Events:** shield wave and border, hit bleed and low-HP pulse, heal wash; a golden fanfare
+   sweeping out along the home row when you win a fight; gold sparks from the space bar when the
+   Regent forges (the Sovereign Blade's damage goes up); a teal ring from Tab when Osty is
+   summoned or grows; the crimson fade when you die.
+
+**Settings → Game data → Slay the Spire 2** shows the run as it's read (character, HP, block,
+energy, Stars, Osty, orbs and the source) and has a test button for each of the 15 preview
+scenes. `kludgekit sts2 preview SCENE [SECONDS]` prints a frame (`ironclad`, `silent`, `defect`,
+`regent`, `necrobinder`, `campfire`, `block`, `damage`, `no-moves`, `low-hp`, `heal`, `victory`,
+`death`, `forge`, `summon`). The board goes back to your profile five seconds after the game stops
+answering.
 
 ## Ship of Harkinian
 

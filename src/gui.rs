@@ -1925,16 +1925,13 @@ impl App {
 
         egui::CollapsingHeader::new("Slay the Spire").id_salt("game-spire").show(ui, |ui| {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
-            help(ui, "Slay the Spire and Slay the Spire 2. In a fight the board takes your character's colour (Ironclad \
-                crimson, Silent emerald, Defect sapphire, Watcher violet, Regent amber, Necrobinder rose); outside fights a \
-                warm campfire gold. The Watcher's stances have their own effects: Calm a slow blue tide, Wrath flickering \
+            help(ui, "In a fight the board takes your character's colour (Ironclad crimson, Silent emerald, Defect \
+                sapphire, Watcher violet); outside fights a warm campfire gold. The Watcher's stances have their own effects: Calm a slow blue tide, Wrath flickering \
                 fire, Divinity golden rays turning around the middle, each with a burst of its colour as you enter it. Your hand on 1\u{2013}0 by card type (red attack, cyan skill, gold power, purple status and \
                 curse; dim when unplayable), E pulsing when you're out of moves, Q W R your usable potions. A shield wave \
                 rises when you gain block, the edges bleed red when you're hit and pulse under a quarter HP, an emerald wash \
                 rises when you heal, a golden fanfare when you win a fight, the board fades red when you die.");
-            let status = [kludgekit::spire::read_status(), kludgekit::sts2::read_status()].into_iter().flatten()
-                .min_by_key(|(_, age)| *age);
-            let (text, good) = match status {
+            let (text, good) = match kludgekit::spire::read_status() {
                 Some((j, age)) if age < 600 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
                     let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
                     let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
@@ -1965,8 +1962,8 @@ impl App {
                     kludgekit::profiles::play_test("Slay the Spire test", kludgekit::profiles::sts::preview, scene.to_string(), secs);
                 };
                 if ui.small_button("Switch character").clicked() {
-                    self.sts_test_char = (self.sts_test_char + 1) % 6;
-                    play(["ironclad", "silent", "defect", "watcher", "regent", "necrobinder"][self.sts_test_char], 3.0);
+                    self.sts_test_char = (self.sts_test_char + 1) % 4;
+                    play(["ironclad", "silent", "defect", "watcher"][self.sts_test_char], 3.0);
                 }
                 if ui.small_button("Watcher stances").clicked() {
                     self.sts_test_stance = (self.sts_test_stance + 1) % 3;
@@ -1990,14 +1987,67 @@ impl App {
                     into Calm; the Empty cards out; Blasphemy or ten Mantra into Divinity until your next turn). A \"stance\" \
                     on the player is used instead when one is sent.");
             });
-            egui::CollapsingHeader::new(RichText::new("Slay the Spire 2").small()).id_salt("sts2-guide").show(ui, |ui| {
-                help(ui, "Install the STS2MCP mod (github.com/Gennadiyev/STS2MCP) and enable it in the game's mod settings. It \
-                    serves the game's state on this computer (127.0.0.1, port 15526); the KludgeKit helper notices it within a \
-                    few seconds of a run starting and reads it ten times a second. KludgeKit only reads the state and never \
-                    sends the mod an action. Single-player runs only.");
-                let live = kludgekit::sts2::read_status().map(|(_, age)| age < 3).unwrap_or(false);
-                ui.label(RichText::new(if live { "\u{25cf} Reading Slay the Spire 2" } else { "Not seen yet" }).small()
-                    .color(if live { Color32::from_rgb(74, 222, 128) } else { Color32::GRAY }));
+        });
+
+        egui::CollapsingHeader::new("Slay the Spire 2").id_salt("game-sts2").show(ui, |ui| {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "In a fight the board moves slowly in your character's colours: Ironclad forged crimson-charcoal, \
+                Silent deep forest emerald, Defect electric sapphire-cyan, Regent royal blue with twinkling gold stars, \
+                Necrobinder bone-violet drifting into teal; at a campfire or in a shop, warm amber-gold. Your hand on \
+                1\u{2013}0 by card type (dim when unplayable), E pulsing when you're out of moves, Q W R your usable \
+                potions. The Regent's Stars light Y U I O gold, the Defect's orbs light Y U I O P in their colours, and Tab \
+                breathes teal while Osty is alive. Shield wave, hit bleed and low-HP pulse, heal wash, a golden fanfare \
+                along the home row when you win a fight, gold sparks when the Regent forges, a teal ring when Osty is \
+                summoned, and the crimson fade when you die.");
+            match kludgekit::sts2::read_status() {
+                Some((j, age)) if age < 3 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let mut text = format!("\u{25cf} {} \u{00b7} {}/{} HP", s("character"), n("hp"), n("max_hp"));
+                    if j.get("in_combat").and_then(|v| v.boolean()).unwrap_or(false) {
+                        text += &format!(" \u{00b7} block {} \u{00b7} energy {}/{}", n("block"), n("energy"), n("max_energy"));
+                    }
+                    if j.get("stars").is_some() {
+                        text += &format!(" \u{00b7} {} stars", n("stars"));
+                    }
+                    if j.get("osty").is_some() {
+                        text += &format!(" \u{00b7} Osty {}", s("osty"));
+                    }
+                    if j.get("orbs").is_some() {
+                        text += &format!(" \u{00b7} orbs {}", s("orbs"));
+                    }
+                    text += &format!("  (from the {})", s("source"));
+                    ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                Some((_, age)) if age < 3 => {
+                    ui.label(RichText::new("\u{25cf} Connected \u{2014} on the main menu").small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                _ => {
+                    ui.label(RichText::new("Not seen yet").small().color(Color32::GRAY));
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::sts2::SCENES {
+                    let secs = match scene { "block" | "damage" | "heal" | "forge" | "summon" => 1.5, "victory" => 2.5, _ => 3.0 };
+                    let label: String = scene.split('-').map(|w| {
+                        let mut c = w.chars();
+                        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                    }).collect::<Vec<_>>().join(" ");
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Slay the Spire 2 test", kludgekit::profiles::sts2::preview, scene.to_string(), secs);
+                    }
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("sts2-guide").show(ui, |ui| {
+                help(ui, "Nothing to set up in KludgeKit: the helper looks for the game every few seconds and uses the first of \
+                    these that answers. 1. A companion mod writing /dev/shm/sts2_gsi.json (format below), used while the \
+                    file keeps changing. 2. The STS2MCP mod (github.com/Gennadiyev/STS2MCP) on 127.0.0.1:15526: install it \
+                    and enable it in the game's mod settings. KludgeKit only reads it and never sends an action; \
+                    single-player runs only. 3. With neither, while the game runs: the run's current_run.save, which only \
+                    gives the character and HP between rooms. The board goes back to your profile five seconds after the \
+                    game stops answering.");
+                ui.label(RichText::new(kludgekit::sts2::FLAT_EXAMPLE).monospace().small());
             });
         });
 

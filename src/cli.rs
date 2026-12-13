@@ -384,6 +384,24 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
             println!("KludgeKit {} (commit {})", env!("CARGO_PKG_VERSION"), env!("KLUDGEKIT_COMMIT"));
             0
         }
+        "sts2" => match words.get(1).map(|s| s.as_str()) {
+            Some("preview") => {
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("ironclad");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::sts2::preview(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
+                    }
+                    None => fail(format!("no scene \"{}\"; try: {}", scene, crate::profiles::sts2::SCENES.join(", "))),
+                }
+            }
+            _ => fail("usage: kludgekit sts2 preview SCENE [SECONDS]".to_string()),
+        },
         "spire" => match words.get(1).map(|s| s.as_str()) {
             None => crate::spire::run(),
             Some("setup") => match crate::spire::setup() {

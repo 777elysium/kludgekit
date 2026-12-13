@@ -17,9 +17,6 @@ pub enum Character {
     Silent,
     Defect,
     Watcher,
-    /// Slay the Spire 2
-    Regent,
-    Necrobinder,
     Other,
 }
 
@@ -30,22 +27,6 @@ impl Character {
             "THE_SILENT" => Character::Silent,
             "DEFECT" => Character::Defect,
             "WATCHER" => Character::Watcher,
-            "REGENT" => Character::Regent,
-            "NECROBINDER" => Character::Necrobinder,
-            _ => Character::Other,
-        }
-    }
-    /// Slay the Spire 2's character titles ("The Ironclad", "The Regent"…)
-    pub fn from_title(title: &str) -> Character {
-        let t = title.to_ascii_lowercase();
-        let t = t.trim_start_matches("the ").trim();
-        match t {
-            "ironclad" => Character::Ironclad,
-            "silent" => Character::Silent,
-            "defect" => Character::Defect,
-            "watcher" => Character::Watcher,
-            "regent" => Character::Regent,
-            "necrobinder" => Character::Necrobinder,
             _ => Character::Other,
         }
     }
@@ -55,8 +36,6 @@ impl Character {
             Character::Silent => "Silent",
             Character::Defect => "Defect",
             Character::Watcher => "Watcher",
-            Character::Regent => "Regent",
-            Character::Necrobinder => "Necrobinder",
             Character::Other => "?",
         }
     }
@@ -174,86 +153,6 @@ fn int(v: Option<&Json>) -> i64 {
 
 impl Snapshot {
     /// One CommunicationMod message (`{"in_game": …, "game_state": {…}}`).
-    /// A state from the STS2MCP mod for Slay the Spire 2 (`GET /api/v1/singleplayer`).
-    pub fn from_sts2(j: &Json) -> Option<Snapshot> {
-        let state = j.get("state_type")?.str()?;
-        let mut s = Snapshot::from_json(&crate::json::parse(r#"{"in_game":false}"#)?)?;
-        if state == "menu" {
-            return Some(s);
-        }
-        s.in_game = true;
-        let Some(p) = j.get("player") else { return Some(s) };
-        s.character = Character::from_title(p.get("character").and_then(|v| v.str()).unwrap_or(""));
-        s.hp = int(p.get("hp"));
-        s.max_hp = int(p.get("max_hp"));
-        s.block = int(p.get("block"));
-        s.room = match state {
-            "monster" => Room::Monster,
-            "elite" => Room::Elite,
-            "boss" => Room::Boss,
-            "rest_site" => Room::Rest,
-            "shop" | "fake_merchant" => Room::Shop,
-            "event" => Room::Event,
-            "treasure" => Room::Treasure,
-            _ => Room::Other,
-        };
-        if state == "game_over" {
-            s.game_over = Some(s.hp > 0);
-        }
-        // a slot for each of the belt's spaces; the potions say which they're in
-        let slots = int(p.get("max_potion_slots")).clamp(0, 10) as usize;
-        s.potions = vec![None; slots];
-        if let Some(Json::Arr(ps)) = p.get("potions") {
-            for (i, pot) in ps.iter().enumerate() {
-                let slot = pot.get("slot").and_then(|v| v.int()).map(|n| n as usize).unwrap_or(i);
-                if slot >= s.potions.len() {
-                    s.potions.resize(slot + 1, None);
-                }
-                s.potions[slot] = Some(pot.get("can_use_in_combat").and_then(|v| v.boolean()).unwrap_or(false));
-            }
-        }
-        if let Some(Json::Arr(powers)) = p.get("status") {
-            let id = |pw: &Json| pw.get("id").and_then(|v| v.str()).unwrap_or("").to_ascii_lowercase();
-            s.mantra = powers.iter().find(|pw| id(pw) == "mantra").map(|pw| int(pw.get("amount")));
-            for pw in powers {
-                let st = match id(pw).as_str() {
-                    "calm" | "calmstance" | "calm_stance" => Some(Stance::Calm),
-                    "wrath" | "wrathstance" | "wrath_stance" => Some(Stance::Wrath),
-                    "divinity" | "divinitystance" | "divinity_stance" => Some(Stance::Divinity),
-                    _ => None,
-                };
-                if st.is_some() {
-                    s.stance = st;
-                }
-            }
-        }
-        // the combat-only fields are there while a fight is on (card choices mid-fight too)
-        if p.get("energy").is_some() {
-            s.in_combat = true;
-            s.energy = int(p.get("energy"));
-            s.max_energy = int(p.get("max_energy"));
-            s.turn = j.get("battle").map(|b| int(b.get("round"))).unwrap_or(0);
-            if let Some(Json::Arr(hand)) = p.get("hand") {
-                s.hand = hand.iter().map(|card| Card {
-                    kind: match card.get("type").and_then(|v| v.str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                        "attack" => CardType::Attack,
-                        "power" => CardType::Power,
-                        "status" => CardType::Status,
-                        "curse" => CardType::Curse,
-                        _ => CardType::Skill,
-                    },
-                    can_play: card.get("can_play").and_then(|v| v.boolean()).unwrap_or(false),
-                    id: card_id(card.get("id").and_then(|v| v.str()).unwrap_or("")),
-                }).collect();
-            }
-            if let Some(Json::Arr(orbs)) = p.get("orbs") {
-                s.orbs = orbs.iter().filter_map(|o| o.get("id").and_then(|v| v.str()).map(String::from))
-                    .filter(|id| !id.eq_ignore_ascii_case("empty")).collect();
-            }
-        }
-        Some(s)
-    }
-
     pub fn from_json(j: &Json) -> Option<Snapshot> {
         if j.get("in_game").is_none() && j.get("game_state").is_none() {
             return None;
