@@ -3,7 +3,8 @@
 //! 1. Team base: the whole board steel blue (CT) or warm amber (T) at about a quarter, breathing
 //!    in a slow wave during freeze time.
 //! 2. Key states: WASD white; R pulsing red with the magazine under a quarter; E cyan with a
-//!    defuse kit; 4 tinted by your grenade (unlit without one).
+//!    defuse kit; 4 tinted by your grenade (unlit without one); 5 pulsing red-orange while you
+//!    carry the C4.
 //! 3. Board-wide shaders over (x, y, t): the C4 timer, flashbang white-out, fire on the bottom
 //!    row, a ripple on a kill, a crosshair beam on a headshot, a team-colour wave on a round won,
 //!    a red edge on damage.
@@ -67,6 +68,8 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
         },
         "E" if s.defusekit => Some(CYAN),
         "4" => s.grenade.map(grenade_colour),
+        // the C4 is slot 5: lit while you carry it
+        "5" if s.has_bomb => Some(mix([120, 25, 0], [255, 70, 0], 0.5 + 0.5 * (t * 3.0).sin())),
         _ => None,
     }
 }
@@ -103,10 +106,10 @@ fn over(c: [u8; 3], top: [u8; 3], a: f32) -> [u8; 3] {
     mix(c, top, a)
 }
 
-/// How strongly a flash level (0–1) whites out the board: square-root, so a partial flash
-/// (above about 40 of 255) is already clearly white.
+/// How strongly a flash level (0–1) whites out the board: boosted, so a partial flash is
+/// already clearly white (40 of 255 is about 70% white) and anything past 100 is full white.
 pub fn flash_white(level: f32) -> f32 {
-    level.clamp(0.0, 1.0).sqrt()
+    (level.clamp(0.0, 1.0) * 3.0).min(1.0).sqrt()
 }
 
 const CRIMSON: [u8; 3] = [150, 0, 25];
@@ -190,7 +193,7 @@ pub fn render(tr: &Tracker, flash: f32, now: Instant, t: f32) -> Vec<Entry> {
 }
 
 /// A made-up moment, for `kludgekit gsi preview`: live-ct, freeze-t, low-ammo, bomb, bomb-kit,
-/// bomb-late, flashed, burning, kill, headshot, win, damage, dead. `at` is seconds into it.
+/// bomb-late, flashed, burning, kill, headshot, win, damage, dead, bomb-carrier. `at` is seconds into it.
 pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     let (team, phase, bomb, kit, clip, burning, flashed) = match scene {
         "live-ct" => ("CT", "live", "", true, 30, 0, 0),
@@ -201,6 +204,7 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
         "flashed" => ("CT", "live", "", false, 30, 0, 200),
         "burning" => ("T", "live", "", false, 30, 255, 0),
         "kill" | "headshot" | "win" | "damage" | "dead" => ("CT", "live", "", true, 30, 0, 0),
+        "bomb-carrier" => ("T", "live", "", false, 30, 0, 0),
         _ => return None,
     };
     let j = crate::json::parse(&format!(r#"{{"provider":{{"appid":730,"steamid":"1"}},"map":{{"name":"de_dust2"}},
@@ -208,7 +212,8 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
       "player":{{"steamid":"1","team":"{team}","activity":"playing","state":{{"health":100,"flashed":{flashed},"burning":{burning},
         "defusekit":{kit},"round_kills":0,"round_killhs":0}},
         "weapons":{{"weapon_1":{{"name":"weapon_ak47","ammo_clip":{clip},"ammo_clip_max":30,"state":"active"}},
-                    "weapon_2":{{"name":"weapon_smokegrenade","state":"holstered"}}}}}}}}"#))?;
+                    "weapon_2":{{"name":"weapon_smokegrenade","state":"holstered"}}{c4}}}}}}}"#,
+        c4 = if scene == "bomb-carrier" { r#","weapon_3":{"name":"weapon_c4","state":"holstered"}"# } else { "" }))?;
     let start = Instant::now();
     let mut tr = Tracker::default();
     tr.update(crate::gsi::cs2::parse(&j), start);
@@ -356,6 +361,12 @@ mod tests {
         let part = render(&tr, 50.0 / 255.0, now, 0.0);
         assert!(at(&part, "G").iter().all(|v| *v > 100), "{:?}", at(&part, "G"));
         assert!(at(&part, "W") == WHITE && at(&part, "E")[0] > 100);
+        assert!(flash_white(40.0 / 255.0) > 0.65 && flash_white(100.0 / 255.0) == 1.0);
+        // the C4 carrier's 5
+        let carrier = preview("bomb-carrier", 0.2).unwrap();
+        let five = at(&carrier, "5");
+        assert!(five[0] > 100 && five[2] < 20, "{:?}", five);
+        assert_eq!(at(&preview("live-ct", 0.2).unwrap(), "5"), scale(CT_BLUE, BASE_LEVEL));
         assert!(smooth_flash(1.0, 0.0, 0.1) > 0.8);
     }
 }

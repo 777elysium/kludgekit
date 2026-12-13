@@ -86,6 +86,8 @@ pub struct Snapshot {
     /// the weapon in hand: (rounds in the magazine, its size)
     pub ammo: Option<(i64, i64)>,
     pub grenade: Option<Grenade>,
+    /// you're carrying the C4
+    pub has_bomb: bool,
 }
 
 fn int(j: Option<&Json>) -> i64 {
@@ -136,7 +138,11 @@ pub fn parse(j: &Json) -> Snapshot {
             let mut first_grenade = None;
             for (_, w) in ws.obj() {
                 let active = w.get("state").and_then(|v| v.str()) == Some("active");
-                let g = w.get("name").and_then(|n| n.str()).and_then(Grenade::from_name);
+                let name = w.get("name").and_then(|n| n.str());
+                if name == Some("weapon_c4") {
+                    s.has_bomb = true;
+                }
+                let g = name.and_then(Grenade::from_name);
                 if active {
                     if let (Some(c), Some(m)) = (w.get("ammo_clip").and_then(|v| v.int()), w.get("ammo_clip_max").and_then(|v| v.int())) {
                         s.ammo = Some((c, m));
@@ -285,6 +291,10 @@ mod tests {
         assert!(s.own && s.defusekit);
         assert_eq!((s.team, s.health, s.ammo, s.grenade), (Some(Team::Ct), 80, Some((5, 30)), Some(Grenade::Flash)));
         assert_eq!(s.map.as_deref(), Some("de_dust2"));
+        assert!(!s.has_bomb);
+        let carrier = crate::json::parse(r#"{"provider":{"appid":730,"steamid":"1"},"player":{"steamid":"1","team":"T",
+          "activity":"playing","weapons":{"weapon_3":{"name":"weapon_c4","type":"C4","state":"holstered"}}}}"#).unwrap();
+        assert!(parse(&carrier).has_bomb);
     }
 
     #[test]

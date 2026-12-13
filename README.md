@@ -303,7 +303,8 @@ KludgeKit gets game data in only two ways, and keeps them apart:
         wave during freeze time.
      2. **Keys:** WASD white; R pulsing red when the magazine is under a quarter; E cyan while you
         carry a defuse kit; 4 in your grenade's colour (red HE, white flash, grey smoke, orange
-        molotov, green decoy), dark without one.
+        molotov, green decoy), dark without one; 5 (the C4's slot) pulsing red-orange while you
+        carry the bomb.
      3. **Events over the board:** the C4 timer as rings pulsing out from the middle, faster as
         the 40 s run down, closing in on the middle for the last 10 s; cyan while you have a kit
         and can still defuse, solid red once it's too late (under 5 s with a kit, 10 s without).
@@ -315,7 +316,7 @@ KludgeKit gets game data in only two ways, and keeps them apart:
      nothing. 15 seconds after the last post (leaving a match, closing CS2) the board goes back to
      your profile. Reactive keys stay on top. `kludgekit gsi preview bomb` (and `live-ct`,
      `freeze-t`, `low-ammo`, `bomb-kit`, `bomb-late`, `flashed`, `burning`, `kill`, `headshot`,
-     `win`, `damage`) prints a frame.
+     `win`, `damage`, `dead`, `bomb-carrier`) prints a frame.
    - Dota 2: health on 1–0, mana on the Z row, abilities on Q W E D F (R the ultimate): teal when
      ready, dark red on cooldown; the board pulses dim red while you're dead.
    Slay the Spire's CommunicationMod works the same way (the game starts KludgeKit and sends it
