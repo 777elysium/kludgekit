@@ -9,6 +9,8 @@
 //!    with you); R strobing crimson on an empty magazine or while reloading, pulsing amber when a
 //!    quarter or less is left, and blinking green after a reload.
 //!
+//! Playing as Ada, the area's colours take a crimson tint, and Esc and Backspace show her red.
+//!
 //! Both games use it: `crate::re4r` (the 2023 remake, through its REFramework script) and
 //! `crate::re4` (the 2005 game).
 //! 3. Events over (x, y, t): the health border (a faint green edge when Fine, amber on Caution, a
@@ -17,7 +19,7 @@
 //!    slow crimson fade when Leon dies.
 
 use super::{mix, scale, spots, Spot};
-use crate::gsi::re4r::{Event, Health, Snapshot, Tracker, Zone};
+use crate::gsi::re4r::{Event, Health, Snapshot, Tracker, Who, Zone};
 use crate::overlay::Entry;
 use std::time::Instant;
 
@@ -28,6 +30,7 @@ pub const CASTLE_AMBER: [u8; 3] = [230, 130, 30];
 pub const ISLAND: [u8; 3] = [140, 160, 180];
 pub const MERCHANT: [u8; 3] = [130, 40, 210];
 pub const FLAME: [u8; 3] = [255, 120, 30];
+pub const ADA: [u8; 3] = [220, 0, 50];
 const CRIMSON: [u8; 3] = [210, 0, 20];
 const AMBER: [u8; 3] = [255, 165, 30];
 const CYAN: [u8; 3] = [0, 210, 230];
@@ -62,6 +65,7 @@ fn base(s: &Snapshot, k: &Spot, t: f32) -> [u8; 3] {
         Zone::Island => mix(ISLAND, [90, 110, 130], 0.5 + 0.5 * (t * 0.4 - k.y * 3.0).sin()),
         Zone::Unknown => [110, 110, 120],
     };
+    let c = if s.who == Who::Ada { mix(c, ADA, 0.45) } else { c };
     scale(c, if s.paused { LEVEL * 0.4 } else { LEVEL })
 }
 
@@ -72,6 +76,9 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
     }
     if WASD.contains(&k.id) {
         return Some([235, 235, 235]);
+    }
+    if s.who == Who::Ada && (k.id == "Esc" || k.id == "Backspace") {
+        return Some(ADA);
     }
     if k.id == "R" {
         if s.needs_reload() {
@@ -159,11 +166,11 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 }
 
 /// The preview gallery and Settings test buttons.
-pub const SCENES: [&str; 12] = ["village", "castle", "island", "merchant", "caution", "danger", "empty-mag",
+pub const SCENES: [&str; 13] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "empty-mag",
                                 "knife-broken", "damage", "heal", "parry", "death"];
 
 /// The 2005 game's looks (no quick-select, a knife that never breaks, Ashley on Space).
-pub const SCENES_2005: [&str; 13] = ["village", "castle", "island", "merchant", "caution", "danger", "low-ammo",
+pub const SCENES_2005: [&str; 14] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "low-ammo",
                                      "empty-mag", "reload", "ashley", "damage", "heal", "death"];
 
 /// Previews for the 2005 game: the same looks without the remake's extras.
@@ -185,6 +192,7 @@ pub fn preview_2005(scene: &str, at: f32) -> Option<Vec<Entry>> {
         "castle" => hold(&[("chapter_zone", s("Castle"))]),
         "island" => hold(&[("chapter_zone", s("Island"))]),
         "merchant" => hold(&[("in_merchant_or_typewriter", Json::Bool(true))]),
+        "ada" => hold(&[("character", s("Ada")), ("chapter_zone", s("Castle"))]),
         "caution" => hold(&[("current_hp", n(500)), ("health_state", s("Caution"))]),
         "danger" => hold(&[("current_hp", n(200)), ("health_state", s("Danger"))]),
         "low-ammo" => hold(&[("weapon_ammo", n(2))]),
@@ -214,6 +222,7 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
         "castle" => hold(&[("chapter_zone", s("Castle"))]),
         "island" => hold(&[("chapter_zone", s("Island"))]),
         "merchant" => hold(&[("in_merchant_or_typewriter", Json::Bool(true))]),
+        "ada" => hold(&[("character", s("Ada")), ("chapter_zone", s("Castle"))]),
         "caution" => hold(&[("current_hp", n(500)), ("health_state", s("Caution"))]),
         "danger" => hold(&[("current_hp", n(200)), ("health_state", s("Danger"))]),
         "empty-mag" => hold(&[("weapon_ammo", n(0))]),
@@ -277,6 +286,19 @@ mod tests {
         assert!(broken[0] > broken[1] + 20, "broken knife red {:?}", broken);
         let r = (0..12).map(|i| at(&preview("empty-mag", i as f32 * 0.03).unwrap(), "R")).collect::<Vec<_>>();
         assert!(r.contains(&CRIMSON) && r.iter().any(|c| *c != CRIMSON), "R strobes");
+    }
+
+    #[test]
+    fn ada() {
+        for l in [preview("ada", 1.0).unwrap(), preview_2005("ada", 1.0).unwrap()] {
+            assert_eq!(at(&l, "Esc"), ADA);
+            assert_eq!(at(&l, "Backspace"), ADA);
+            let [r, g, b] = at(&l, "G");
+            assert!(r > g + 20 && r > b + 20, "crimson-tinted castle {:?}", [r, g, b]);
+        }
+        let leon = preview("castle", 1.0).unwrap();
+        assert_ne!(at(&leon, "Esc"), ADA);
+        assert_ne!(at(&leon, "G"), at(&preview("ada", 1.0).unwrap(), "G"));
     }
 
     #[test]

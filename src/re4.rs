@@ -194,7 +194,7 @@ impl State {
 
     /// As the remake's snapshot, for the shared lighting.
     pub fn snapshot(&self, mag: Option<&Mag>) -> crate::gsi::re4r::Snapshot {
-        use crate::gsi::re4r::{Health, Snapshot, Zone};
+        use crate::gsi::re4r::{Health, Snapshot, Who, Zone};
         let gun = mag.filter(|m| m.full >= 2);
         Snapshot {
             in_game: true,
@@ -209,6 +209,12 @@ impl State {
             quick_slots: None,
             weapon_id: self.weapon.map(|(id, _)| id as i64),
             ashley: self.ashley.map(|(a, b)| (a as i64, b as i64)),
+            who: match self.character {
+                0 => Who::Leon,
+                1 => Who::Ashley,
+                2 => Who::Ada,
+                _ => Who::Other,
+            },
             merchant: self.flag(sta::INTO_SHOP) || self.flag(sta::TYPEWRITER),
             paused: [sta::MOVIE_ON, sta::MOVIE2_ON, sta::EVENT, sta::SUSPEND].iter().any(|f| self.flag(*f)),
             zone: match self.stage {
@@ -627,6 +633,7 @@ mod tests {
         assert!(s.flag(sta::INTO_SHOP) && s.flag(sta::EVENT) && !s.flag(sta::TYPEWRITER));
         let snap = s.snapshot(None);
         assert!(snap.merchant && snap.paused && snap.ammo.is_none());
+        assert_eq!(parse(&block(600, 1200, 0, 0, 2), true).unwrap().snapshot(None).who, crate::gsi::re4r::Who::Ada);
         // the shorter read still parses (no flags)
         assert_eq!(parse(&block(600, 1200, 0, 0, 0), false).unwrap().flags, [0; 4]);
     }

@@ -44,6 +44,26 @@ impl Zone {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Leon,
+    Ashley,
+    Ada,
+    /// the 2005 game's other modes (HUNK, Krauser, Wesker…)
+    Other,
+}
+
+impl Who {
+    pub fn from(s: &str) -> Who {
+        match s.to_ascii_lowercase().as_str() {
+            "" | "leon" => Who::Leon,
+            "ashley" => Who::Ashley,
+            "ada" => Who::Ada,
+            _ => Who::Other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Health {
     Fine,
     Caution,
@@ -90,6 +110,8 @@ pub struct Snapshot {
     pub weapon_id: Option<i64>,
     /// Ashley's health while she's with you (the 2005 game)
     pub ashley: Option<(i64, i64)>,
+    /// who's playing (Leon when not said)
+    pub who: Who,
     pub merchant: bool,
     pub paused: bool,
     pub zone: Zone,
@@ -121,6 +143,7 @@ impl Snapshot {
             quick_slots: None,
             weapon_id: int(j, "weapon_id"),
             ashley: None,
+            who: Who::from(j.get("character").and_then(|v| v.str()).unwrap_or("")),
             merchant: flag(j, "in_merchant_or_typewriter"),
             paused: flag(j, "in_cutscene_or_pause"),
             zone: Zone::from(j.get("chapter_zone").and_then(|v| v.str()).unwrap_or("")),
@@ -303,6 +326,8 @@ mod tests {
         assert_eq!((p.in_game, p.hp, p.max_hp, p.health, p.ammo, p.max_ammo, p.knife, p.zone, p.chapter),
                    (true, 1000, 1200, Health::Fine, Some(7), Some(10), Some(64), Zone::Village, Some(3)));
         assert_eq!(p.quick_slots, Some([true, true, false, true, false, false, false, true]));
+        assert_eq!(p.who, Who::Leon);
+        assert_eq!(sample(&[("character", s("Ada"))]).who, Who::Ada);
         // health from the numbers when the script leaves it out
         let q = Snapshot::from_json(&crate::json::parse(r#"{"current_hp":250,"max_hp":1200}"#).unwrap()).unwrap();
         assert_eq!((q.health, q.ammo, q.knife, q.zone, q.quick_slots), (Health::Danger, None, None, Zone::Unknown, None));

@@ -22,6 +22,8 @@
 --   cutscene    chainsaw.GuiManager:get_IsPlayingEvent()
 --   pause       the 30_GameMaster object's chainsaw.gamemastering.MainFlowManager:get_IsInPause()
 --   merchant    chainsaw.gui.shop.InGameShopGuiState_Enter / _Close (hooked)
+--   character   chainsaw.InventoryManager's _ControllerTable: the key-item controller's context
+--               index says who's playing (4000 Leon, 4100 Ashley, 4200 Ada)
 -- Not yet known for sure, so tried and reported in the menu (and in kludgekit_re4r_status.txt):
 -- the magazine size (else the most rounds seen in this weapon), reloading, the quick-select
 -- slots and the typewriter. Anything not found is left out of the file, and KludgeKit leaves
@@ -215,10 +217,36 @@ local function quick_slots(controller)
     return nil
 end
 
+-- Who's playing, from whose key-item inventory is live (checked once a second).
+local WHO = { [4000] = "Leon", [4100] = "Ashley", [4200] = "Ada" }
+local who_cache = { at = -10, name = nil }
+local function who_is_playing()
+    local now = os.clock()
+    if now - who_cache.at < 1.0 then return who_cache.name end
+    who_cache.at = now
+    local table_ = field(singleton("chainsaw.InventoryManager"), "_ControllerTable")
+    local entries = field(table_, "_entries") or field(table_, "entries")
+    local ok, items = pcall(function() return entries:get_elements() end)
+    if not ok or type(items) ~= "table" then return who_cache.name end
+    for _, entry in ipairs(items) do
+        local key = field(entry, "key") or field(entry, "_key")
+        local value = field(entry, "value") or field(entry, "_value")
+        local okt, name = pcall(function() return value:get_type_definition():get_full_name() end)
+        if key and okt and name == "chainsaw.KeyItemInventoryController" then
+            local index = tonumber(field(key, "_Index"))
+            who_cache.name = WHO[index] or (index and tostring(index)) or who_cache.name
+            state.found.character = "_ControllerTable"
+            return who_cache.name
+        end
+    end
+    return who_cache.name
+end
+
 local function read_state()
     local out = {}
     local context = player_context()
     out.in_game = context ~= nil
+    out.character = who_is_playing()
 
     local hp_obj = call(context, "get_HitPoint")
     local hp = tonumber(call(hp_obj, "get_CurrentHitPoint"))

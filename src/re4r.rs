@@ -37,7 +37,7 @@ fn write_status(s: &re4r::Snapshot) {
     let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut f = vec![("at", json::n(now as i64)), ("in_game", Json::Bool(s.in_game)), ("hp", json::n(s.hp)),
         ("max_hp", json::n(s.max_hp)), ("health", json::s(&format!("{:?}", s.health))),
-        ("zone", json::s(&format!("{:?}", s.zone))), ("merchant", Json::Bool(s.merchant)), ("paused", Json::Bool(s.paused))];
+        ("zone", json::s(&format!("{:?}", s.zone))), ("who", json::s(&format!("{:?}", s.who))), ("merchant", Json::Bool(s.merchant)), ("paused", Json::Bool(s.paused))];
     if let Some(a) = s.ammo {
         f.push(("ammo", json::s(&match s.max_ammo { Some(m) => format!("{}/{}", a, m), None => a.to_string() })));
     }

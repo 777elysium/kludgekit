@@ -2286,7 +2286,8 @@ impl App {
                 Some((j, age)) if age < 4 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
                     let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
                     let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
-                    let mut text = format!("\u{25cf} HP {}/{} ({})", n("hp"), n("max_hp"), s("health"));
+                    let who = s("who");
+                    let mut text = format!("\u{25cf} {} HP {}/{} ({})", if who.is_empty() { "Leon".into() } else { who }, n("hp"), n("max_hp"), s("health"));
                     if j.get("ammo").is_some() {
                         text += &format!(" \u{00b7} ammo {}", s("ammo"));
                     }
@@ -2380,6 +2381,7 @@ impl App {
                         "castle" => ("Castle", 3.0),
                         "island" => ("Island", 3.0),
                         "merchant" => ("Merchant", 3.0),
+                        "ada" => ("Ada", 3.0),
                         "caution" => ("Caution", 3.0),
                         "danger" => ("Danger", 3.0),
                         "empty-mag" => ("Empty magazine", 3.0),
@@ -2422,6 +2424,7 @@ impl App {
                         "castle" => ("Castle", 3.0),
                         "island" => ("Island", 3.0),
                         "merchant" => ("Merchant", 3.0),
+                        "ada" => ("Ada", 3.0),
                         "caution" => ("Caution", 3.0),
                         "danger" => ("Danger", 3.0),
                         "low-ammo" => ("Low ammo", 3.0),

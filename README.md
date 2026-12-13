@@ -377,7 +377,7 @@ learns each weapon's full magazine from what it holds (full when you first draw 
 each reload). The 2005 game has no quick-select and its knife never breaks, so 1–8 stay off and
 Space shows Ashley instead. **Settings → Game data → Resident Evil 4 (2005)** has a test button
 for each look; `kludgekit re4 preview SCENE [SECONDS]` prints a frame (`village`, `castle`,
-`island`, `merchant`, `caution`, `danger`, `low-ammo`, `empty-mag`, `reload`, `ashley`,
+`island`, `merchant`, `ada`, `caution`, `danger`, `low-ammo`, `empty-mag`, `reload`, `ashley`,
 `damage`, `heal`, `death`).
 
 The game data is read from the game's memory, like Ship of Harkinian above, so it needs
@@ -427,9 +427,14 @@ The board, in three layers:
    rising when you heal; white-gold sparks from the space bar on a parry or knife hit; a slow
    crimson fade when Leon dies.
 
-Settings shows the live readout (HP, ammo, knife, zone and chapter) and a test button for each
-of the 12 looks; `kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`, `castle`,
-`island`, `merchant`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`,
+Playing as **Ada** (Separate Ways, and in the 2005 game Separate Ways and Assignment Ada), the
+area's colours take a crimson tint and Esc and Backspace show her red. The remake's script tells
+who's playing from whose key-item inventory is live (as the RE4R Archipelago client does); the
+2005 game says it itself.
+
+Settings shows the live readout (who, HP, ammo, knife, zone and chapter) and a test button for
+each of the 13 looks; `kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`,
+`castle`, `island`, `merchant`, `ada`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`,
 `parry`, `death`). The 2005 game (above) uses the same board.
 
 ## Game lighting
