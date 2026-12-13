@@ -119,6 +119,9 @@ struct App {
     key_recharge_s: f32,
     /// Settings' SoH "Toggle tunic" test: which tunic it showed last.
     soh_test_tunic: usize,
+    /// Settings' Slay the Spire tests: the character and stance shown last.
+    sts_test_char: usize,
+    sts_test_stance: usize,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
     detected_at: std::time::Instant,
@@ -216,6 +219,8 @@ impl App {
             key_duration_s: 4.0,
             key_recharge_s: 0.0,
             soh_test_tunic: 0,
+            sts_test_char: 0,
+            sts_test_stance: 0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
             map_clear_others: false,
@@ -1919,10 +1924,29 @@ impl App {
         };
 
         egui::CollapsingHeader::new("Slay the Spire").id_salt("game-spire").show(ui, |ui| {
-            help(ui, "The number keys show your hand (attacks red, skills green, powers blue), the Tab row your HP, the A row \
-                your energy, Caps and Enter your block, the Z row incoming damage, the bottom row elites and bosses, and the corners \
-                your character's colour. Needs ModTheSpire, BaseMod and CommunicationMod from the Steam Workshop: press Set up once, \
-                then start the game with mods and tick BaseMod and CommunicationMod.");
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "In a fight the board takes your character's colour (Ironclad crimson, Silent emerald, Defect sapphire, \
+                Watcher violet) or your stance's (Calm blue, Wrath red-orange, Divinity gold); outside fights a warm \
+                campfire gold. Your hand on 1\u{2013}0 by card type (red attack, cyan skill, gold power, purple status and \
+                curse; dim when unplayable), E pulsing when you're out of moves, Q W R your usable potions. A shield wave \
+                rises when you gain block, the edges bleed red when you're hit and pulse under a quarter HP, an emerald wash \
+                rises when you heal, a golden fanfare when you win a fight, the board fades red when you die.");
+            let (text, good) = match kludgekit::spire::read_status() {
+                Some((j, age)) if age < 600 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let fight = if j.get("in_combat").and_then(|v| v.boolean()).unwrap_or(false) {
+                        format!(" \u{00b7} block {} \u{00b7} energy {} \u{00b7} {}", n("block"), n("energy"), s("stance"))
+                    } else {
+                        String::new()
+                    };
+                    (format!("\u{25cf} {} \u{00b7} {}/{} HP{}", s("character"), n("hp"), n("max_hp"), fight), true)
+                }
+                _ => (String::new(), false),
+            };
+            if good {
+                ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+            }
             ui.horizontal(|ui| {
                 if ui.button("Set up").on_hover_text("Makes CommunicationMod start KludgeKit with the game").clicked() {
                     match kludgekit::spire::setup() {
@@ -1931,6 +1955,35 @@ impl App {
                     }
                 }
                 status_line(ui, last("spire.log", "Not started yet"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                let play = |scene: &str, secs: f32| {
+                    kludgekit::profiles::play_test("Slay the Spire test", kludgekit::profiles::sts::preview, scene.to_string(), secs);
+                };
+                if ui.small_button("Switch character").clicked() {
+                    self.sts_test_char = (self.sts_test_char + 1) % 4;
+                    play(["ironclad", "silent", "defect", "watcher"][self.sts_test_char], 3.0);
+                }
+                if ui.small_button("Watcher stances").clicked() {
+                    self.sts_test_stance = (self.sts_test_stance + 1) % 3;
+                    play(["calm", "wrath", "divinity"][self.sts_test_stance], 3.0);
+                }
+                for (label, scene, secs) in [("Gain block", "block", 1.5), ("Take damage", "damage", 1.5),
+                                             ("No moves left", "no-moves", 3.0), ("Victory", "victory", 2.5)] {
+                    if ui.small_button(label).clicked() {
+                        play(scene, secs);
+                    }
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("spire-guide").show(ui, |ui| {
+                help(ui, "1. Subscribe to ModTheSpire, BaseMod and CommunicationMod on the Steam Workshop. 2. Press Set up above \
+                    (it points CommunicationMod's config at KludgeKit). 3. Start Slay the Spire with mods and tick BaseMod and \
+                    CommunicationMod. CommunicationMod then starts KludgeKit and sends it one JSON state per line whenever the \
+                    game waits for you; the lighting ends when the game closes. KludgeKit only ever asks it for \"state\".");
+                ui.label(RichText::new(kludgekit::spire::EXAMPLE_STATE).monospace().small());
+                help(ui, "CommunicationMod doesn't send the Watcher's stance; a \"stance\" on the player (Calm, Wrath, Divinity) \
+                    is used when one is sent.");
             });
         });
 

@@ -177,25 +177,32 @@ game itself runs natively on Linux):
 3. Start Slay the Spire with mods (ModTheSpire), tick BaseMod and CommunicationMod, and play.
    The helper has to be running.
 
-| Keys | Show |
-| --- | --- |
-| 1–0 | the cards in your hand (the game's card hotkeys): attacks red, skills green, powers blue, status grey, curses purple; dim when you can't play them |
-| Tab row | HP as a bar: green, yellow, then red and pulsing when low |
-| A row | energy, one warm-white key per point; Caps and Enter go blue while you have block |
-| Z row | incoming damage: pulsing red if it's more than your block, blue if your block covers it |
-| Bottom row | orange in an elite fight, pulsing purple against a boss |
+The whole board shows the run in three layers:
 
-The board flashes red when you lose HP and green when you heal, and glows gold or pulses red
-when a run ends. CommunicationMod reports the game only when it's waiting for you, so damage
-taken during the enemies' turn shows when your next turn starts. Game data works over any
-lighting mode; over one of the keyboard's built-in effects, the effect comes back when the game
-closes. Game data is drawn over your profile's colours (or Fire, the audio meter…),
-with reactive keys on top, and disappears when the game closes. Turn it off with **Show game
-data on the keys**. `kludgekit spire preview < state.json` prints what a CommunicationMod
-state would show; `~/.config/kludgekit/spire.log` says what the connector is doing.
+1. **Character, stance and room:** in a fight, your character's colour at about a quarter
+   (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet), or your stance's (Calm
+   blue, Wrath red-orange, Divinity gold); outside fights a warm campfire gold.
+2. **Keys:** your hand on 1–0 (the game's card hotkeys) by card type: attacks red, skills cyan,
+   powers gold, status and curses purple, dim when you can't play them. **E** pulses white-gold
+   when you're out of moves (no energy or nothing playable). **Q, W, R** are your potion slots,
+   lit while they hold a potion you can use.
+3. **Events:** a metallic shield wave rises when you gain block, with a faint shield border while
+   you have block; the edges bleed red when you're hit and pulse slowly under a quarter HP; an
+   emerald wash rises when you heal and a golden fanfare when you win a fight; the board fades
+   to a slow crimson pulse when you die.
 
-Esc, -, = and Backspace show the character's colour (Ironclad red, Silent green, Defect blue,
-Watcher purple; modded characters white), which also tints unlit slots.
+CommunicationMod reports the game only when it's waiting for you, so damage taken during the
+enemies' turn shows when your next turn starts. It doesn't send the Watcher's stance; a
+`stance` field on the player is used when something sends one (Calm, Wrath, Divinity). When the
+game closes, the board goes back to your profile.
+
+**Settings → Game data → Slay the Spire** shows the run as it's read (character, HP, block,
+energy, stance), has test buttons (Switch character, Watcher stances, Gain block, Take damage,
+No moves left, Victory) that play each look for a few seconds, and lists the setup steps and an
+example of the state KludgeKit reads. `kludgekit spire preview SCENE` prints a frame
+(`ironclad`, `silent`, `defect`, `watcher`, `calm`, `wrath`, `divinity`, `campfire`, `block`,
+`damage`, `no-moves`, `low-hp`, `heal`, `victory`, `death`); `~/.config/kludgekit/spire.log` says
+what the connector is doing.
 
 ## Ship of Harkinian
 

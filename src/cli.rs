@@ -35,6 +35,7 @@ Usage:
   kludgekit report                   details of every RK keyboard, for bug reports (read-only)
   kludgekit frame-test [--color RRGGBB]  test: send ONE per-key frame (for reactive effects research)
   kludgekit spire setup              make CommunicationMod (Slay the Spire mod) start KludgeKit
+  kludgekit spire preview SCENE [S]  print the Slay the Spire lighting for a made-up moment (ironclad, wrath…)
   kludgekit soh launch GAME [ARGS]    start Ship of Harkinian and light the keyboard from it
   kludgekit soh watch                read a Ship of Harkinian that's already running (needs permission)
   kludgekit soh doctor               check each step and say where reading the game stops
@@ -397,18 +398,19 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                 Err(e) => fail(e),
             },
             Some("preview") => {
-                // one CommunicationMod message on stdin -> each key's game colour
-                let mut line = String::new();
-                let _ = std::io::stdin().read_line(&mut line);
-                let Some(s) = crate::spire::parse(&line) else { return fail("that isn't a CommunicationMod game state".into()) };
-                let layer = crate::spire::render(&s, 0.0, None, std::time::Instant::now());
-                for k in protocol::layout() {
-                    match layer.iter().rev().find(|(l, _, _)| *l == k.led) {
-                        Some((_, c, a)) => println!("{} {} {:.2}", k.id, store::color_hex(*c), a),
-                        None => println!("{} -", k.id),
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("ironclad");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::sts::preview(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
                     }
+                    None => fail("scenes: ironclad silent defect watcher calm wrath divinity campfire block damage no-moves low-hp heal victory death".into()),
                 }
-                0
             }
             Some(other) => fail(format!("'spire {}': use 'kludgekit spire setup'", other)),
         },

@@ -1,0 +1,239 @@
+//! Slay the Spire on a 60% board, in three layers (like `profiles::cs2` and `profiles::soh`):
+//!
+//! 1. Character, stance and room: in a fight, the whole board in your character's colour at about
+//!    a quarter (Ironclad crimson, Silent emerald, Defect sapphire, Watcher violet), or your
+//!    stance's (Calm blue, Wrath red-orange, Divinity gold); outside fights a warm campfire gold.
+//! 2. Keys: your hand on 1–0 by card type (red attack, cyan skill, gold power, purple status and
+//!    curse), dim when you can't play it; E pulsing white-gold when you're out of moves; Q, W, R
+//!    your potion slots when they hold a usable potion.
+//! 3. Events over (x, y, t): a metallic shield wave rising when you gain block and a faint border
+//!    while you have block; a crimson bleed from the edges when hit, and a slow edge pulse under a
+//!    quarter HP; an emerald wash rising when you heal, a golden fanfare when you win a fight; a
+//!    slow crimson fade when you die.
+
+use super::{mix, scale, spots, Spot};
+use crate::gsi::sts::{CardType, Character, Event, Snapshot, Stance, Tracker};
+use crate::overlay::Entry;
+use std::time::Instant;
+
+pub const IRONCLAD: [u8; 3] = [200, 20, 30];
+pub const SILENT: [u8; 3] = [0, 190, 90];
+pub const DEFECT: [u8; 3] = [30, 90, 230];
+pub const WATCHER: [u8; 3] = [140, 60, 220];
+const CALM: [u8; 3] = [60, 140, 255];
+const WRATH: [u8; 3] = [255, 70, 0];
+const DIVINITY: [u8; 3] = [255, 210, 60];
+const CAMPFIRE: [u8; 3] = [255, 160, 50];
+const CRIMSON: [u8; 3] = [200, 0, 30];
+const SHIELD: [u8; 3] = [120, 190, 255];
+const GOLD: [u8; 3] = [255, 190, 30];
+const LEVEL: f32 = 0.25;
+const HAND: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+const POTIONS: [&str; 3] = ["Q", "W", "R"];
+
+pub fn character_colour(c: Character) -> [u8; 3] {
+    match c {
+        Character::Ironclad => IRONCLAD,
+        Character::Silent => SILENT,
+        Character::Defect => DEFECT,
+        Character::Watcher => WATCHER,
+        Character::Other => [200, 200, 200],
+    }
+}
+
+pub fn card_colour(k: CardType) -> [u8; 3] {
+    match k {
+        CardType::Attack => [240, 30, 30],
+        CardType::Skill => [0, 210, 230],
+        CardType::Power => [255, 190, 0],
+        CardType::Status | CardType::Curse => [150, 0, 200],
+    }
+}
+
+/// Layer 1.
+fn base(s: &Snapshot) -> [u8; 3] {
+    if !s.in_combat {
+        return scale(CAMPFIRE, LEVEL);
+    }
+    let c = match s.stance {
+        Stance::Calm => CALM,
+        Stance::Wrath => WRATH,
+        Stance::Divinity => DIVINITY,
+        Stance::Neutral => character_colour(s.character),
+    };
+    scale(c, LEVEL)
+}
+
+/// Layer 2.
+fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
+    if let Some(i) = HAND.iter().position(|id| *id == k.id) {
+        return s.hand.get(i).map(|c| if c.can_play { card_colour(c.kind) } else { scale(card_colour(c.kind), 0.18) });
+    }
+    if let Some(i) = POTIONS.iter().position(|id| *id == k.id) {
+        return match s.potions.get(i) {
+            Some(Some(true)) => Some([230, 110, 255]),
+            _ => None,
+        };
+    }
+    if k.id == "E" && s.out_of_moves() {
+        return Some(mix([60, 50, 20], [255, 240, 180], 0.5 + 0.5 * (t * 4.0).sin()));
+    }
+    None
+}
+
+/// How close a key is to the board's edge (1 on the edge).
+fn edge(k: &Spot) -> f32 {
+    ((k.x - 0.5).abs() * 2.0).max((k.y - 0.5).abs() * 2.0)
+}
+
+/// A band rising from the bottom row to the top over `secs`, `age` seconds in.
+fn rising(k: &Spot, age: f32, secs: f32, width: f32) -> f32 {
+    let front = 1.1 - age / secs * 1.3;
+    (-((k.y - front) / width).powi(2)).exp()
+}
+
+pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
+    let Some(s) = tr.current(now) else { return Vec::new() };
+    if !s.in_game && tr.dead_since.is_none() {
+        return Vec::new(); // the main menu
+    }
+    let dead = tr.dead_since.map(|d| now.saturating_duration_since(d).as_secs_f32());
+    let block = tr.since(Event::BlockGained, now, 0.8);
+    let hit = tr.since(Event::Damage, now, 0.5);
+    let heal = tr.since(Event::Heal, now, 1.0);
+    let won = tr.since(Event::Victory, now, 1.8);
+    let low = s.in_game && s.max_hp > 0 && s.hp > 0 && s.hp * 4 < s.max_hp;
+    spots().iter().map(|k| {
+        let mut c = match dead {
+            Some(since) => {
+                let pulse = 0.5 + 0.5 * (t * 1.1 + k.y * 2.0).sin();
+                scale(mix([20, 0, 4], CRIMSON, pulse), (1.0 - since / 4.0).max(0.25))
+            }
+            None => key_state(s, k, t).unwrap_or_else(|| base(s)),
+        };
+        if dead.is_none() {
+            if s.in_combat && s.block > 0 {
+                c = mix(c, SHIELD, edge(k).powi(4) * 0.45); // armoured: a faint shield border
+            }
+            if low {
+                c = mix(c, CRIMSON, edge(k).powi(3) * (0.35 + 0.35 * (t * 2.0).sin()));
+            }
+        }
+        if let Some(age) = block {
+            c = mix(c, mix(SHIELD, [230, 240, 255], k.x), rising(k, age, 0.6, 0.18) * (1.0 - age / 0.8));
+        }
+        if let Some(age) = hit {
+            c = mix(c, CRIMSON, edge(k).powi(2) * (1.0 - age / 0.5));
+        }
+        if let Some(age) = heal {
+            c = mix(c, [0, 220, 110], rising(k, age, 0.8, 0.25) * (1.0 - age / 1.0));
+        }
+        if let Some(age) = won {
+            c = mix(c, GOLD, rising(k, age, 1.2, 0.22) * (1.0 - (age - 1.2).max(0.0) / 0.6));
+        }
+        (k.led, c, 1.0)
+    }).collect()
+}
+
+/// Made-up moments for previews and the Settings test buttons: ironclad, silent, defect,
+/// watcher, calm, wrath, divinity, campfire, block, damage, no-moves, low-hp, heal, victory, death.
+pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
+    use crate::gsi::sts::{sample, Snapshot};
+    let hand: &[(&str, bool)] = &[("ATTACK", true), ("ATTACK", true), ("SKILL", true), ("POWER", true), ("CURSE", false)];
+    let snap = |class: &str, room: &str, combat: bool, hp: i64, block: i64, energy: i64, stance: &str, hand: &[(&str, bool)]| {
+        Snapshot::from_json(&sample(class, room, combat, hp, block, energy, stance, hand))
+    };
+    let (before, after) = match scene {
+        "ironclad" | "silent" | "defect" | "watcher" => {
+            let class = match scene { "ironclad" => "IRONCLAD", "silent" => "THE_SILENT", "defect" => "DEFECT", _ => "WATCHER" };
+            let s = snap(class, "MonsterRoom", true, 70, 0, 3, "", hand)?;
+            (s.clone(), s)
+        }
+        "calm" | "wrath" | "divinity" => {
+            let s = snap("WATCHER", "MonsterRoom", true, 70, 0, 3, scene, hand)?;
+            (s.clone(), s)
+        }
+        "campfire" => {
+            let s = snap("IRONCLAD", "RestRoom", false, 70, 0, 0, "", &[])?;
+            (s.clone(), s)
+        }
+        "block" => (snap("IRONCLAD", "MonsterRoom", true, 70, 0, 3, "", hand)?, snap("IRONCLAD", "MonsterRoom", true, 70, 8, 2, "", &hand[1..])?),
+        "damage" => (snap("IRONCLAD", "MonsterRoom", true, 70, 0, 3, "", hand)?, snap("IRONCLAD", "MonsterRoom", true, 58, 0, 3, "", hand)?),
+        "no-moves" => {
+            let s = snap("THE_SILENT", "MonsterRoom", true, 70, 0, 0, "", &[("ATTACK", false), ("SKILL", false)])?;
+            (s.clone(), s)
+        }
+        "low-hp" => {
+            let s = snap("DEFECT", "MonsterRoomElite", true, 15, 0, 2, "", hand)?;
+            (s.clone(), s)
+        }
+        "heal" => (snap("IRONCLAD", "RestRoom", false, 40, 0, 0, "", &[])?, snap("IRONCLAD", "RestRoom", false, 64, 0, 0, "", &[])?),
+        "victory" => (snap("IRONCLAD", "MonsterRoomBoss", true, 50, 0, 1, "", hand)?, snap("IRONCLAD", "MonsterRoomBoss", false, 50, 0, 0, "", &[])?),
+        "death" => {
+            let s = snap("IRONCLAD", "MonsterRoom", true, 5, 0, 1, "", hand)?;
+            let mut d = s.clone();
+            d.game_over = Some(false);
+            d.hp = 0;
+            (s, d)
+        }
+        _ => return None,
+    };
+    let start = Instant::now();
+    let now = start + std::time::Duration::from_secs_f32(at);
+    let mut tr = Tracker::default();
+    tr.update(before, start);
+    tr.update(after, start);
+    if let Some((_, t)) = tr.last.as_mut() {
+        *t = now;
+    }
+    Some(render(&tr, now, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(l: &[Entry], id: &str) -> [u8; 3] {
+        let led = crate::protocol::key_by_id(id).unwrap().led;
+        l.iter().find(|e| e.0 == led).unwrap().1
+    }
+
+    #[test]
+    fn base_follows_character_stance_and_room() {
+        assert_eq!(at(&preview("ironclad", 0.0).unwrap(), "G"), scale(IRONCLAD, LEVEL));
+        assert_eq!(at(&preview("watcher", 0.0).unwrap(), "G"), scale(WATCHER, LEVEL));
+        assert_eq!(at(&preview("wrath", 0.0).unwrap(), "G"), scale(WRATH, LEVEL));
+        assert_eq!(at(&preview("divinity", 0.0).unwrap(), "G"), scale(DIVINITY, LEVEL));
+        assert_eq!(at(&preview("campfire", 0.0).unwrap(), "G"), scale(CAMPFIRE, LEVEL));
+    }
+
+    #[test]
+    fn hand_potions_and_end_turn() {
+        let l = preview("silent", 0.0).unwrap();
+        assert_eq!(at(&l, "1"), card_colour(CardType::Attack));
+        assert_eq!(at(&l, "3"), card_colour(CardType::Skill));
+        assert_eq!(at(&l, "4"), card_colour(CardType::Power));
+        assert_eq!(at(&l, "5"), scale(card_colour(CardType::Curse), 0.18), "unplayable: dim");
+        assert_eq!(at(&l, "6"), scale(SILENT, LEVEL), "no 6th card");
+        assert_eq!(at(&l, "Q"), [230, 110, 255]);
+        assert_eq!(at(&l, "W"), scale(SILENT, LEVEL), "empty potion slot");
+        assert_eq!(at(&l, "E"), scale(SILENT, LEVEL), "moves left");
+        let stuck = preview("no-moves", 0.4).unwrap();
+        assert!(at(&stuck, "E")[0] > 150, "{:?}", at(&stuck, "E"));
+    }
+
+    #[test]
+    fn event_shaders() {
+        let b = preview("block", 0.1).unwrap();
+        assert!(at(&b, "Space")[2] > 150, "the shield rises from the bottom: {:?}", at(&b, "Space"));
+        let hit = preview("damage", 0.05).unwrap();
+        assert!(at(&hit, "Esc")[0] > 120 && at(&hit, "G")[0] < 120);
+        let low = preview("low-hp", 0.8).unwrap();
+        assert!(at(&low, "Esc")[0] > at(&low, "G")[0] + 30, "low HP edge pulse: {:?}", at(&low, "Esc"));
+        let won = preview("victory", 0.2).unwrap();
+        assert!(at(&won, "Space")[0] > 150 && at(&won, "Space")[1] > 100);
+        let dead = preview("death", 0.5).unwrap();
+        assert!(at(&dead, "G")[0] > at(&dead, "G")[1] + 20);
+        assert!(preview("nope", 0.0).is_none());
+    }
+}

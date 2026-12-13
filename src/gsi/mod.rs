@@ -8,6 +8,7 @@
 
 pub mod cs2;
 pub mod soh;
+pub mod sts;
 mod soh_scenes;
 
 use crate::json::Json;
