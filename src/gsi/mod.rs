@@ -328,7 +328,7 @@ pub fn steam_libraries() -> Vec<PathBuf> {
 
 pub fn config_text(game: Game, token: &str, port: u16) -> String {
     let data = match game {
-        Game::Cs2 => "\"provider\" \"1\"\n        \"map\" \"1\"\n        \"round\" \"1\"\n        \"player_id\" \"1\"\n        \"player_state\" \"1\"\n        \"player_weapons\" \"1\"\n        \"phase_countdowns\" \"1\"",
+        Game::Cs2 => "\"provider\" \"1\"\n        \"map\" \"1\"\n        \"round\" \"1\"\n        \"player_id\" \"1\"\n        \"player_state\" \"1\"\n        \"player_weapons\" \"1\"\n        \"player_match_stats\" \"1\"\n        \"phase_countdowns\" \"1\"",
         Game::Dota2 => "\"provider\" \"1\"\n        \"map\" \"1\"\n        \"player\" \"1\"\n        \"hero\" \"1\"\n        \"abilities\" \"1\"",
     };
     format!("\"KludgeKit\"\n{{\n    \"uri\" \"http://127.0.0.1:{}/\"\n    \"timeout\" \"1.0\"\n    \"buffer\" \"0.1\"\n    \"throttle\" \"0.1\"\n    \

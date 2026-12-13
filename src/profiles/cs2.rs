@@ -103,6 +103,21 @@ fn over(c: [u8; 3], top: [u8; 3], a: f32) -> [u8; 3] {
     mix(c, top, a)
 }
 
+/// How strongly a flash level (0–1) whites out the board: square-root, so a partial flash
+/// (above about 40 of 255) is already clearly white.
+pub fn flash_white(level: f32) -> f32 {
+    level.clamp(0.0, 1.0).sqrt()
+}
+
+const CRIMSON: [u8; 3] = [150, 0, 25];
+const ASH: [u8; 3] = [22, 20, 24];
+
+/// Dead: a slow crimson pulse rolling up the board over dark grey, fading in over half a second.
+pub fn death(k: &Spot, since: f32, t: f32) -> [u8; 3] {
+    let wave = 0.5 + 0.5 * (t * 1.3 + k.y * 2.5).sin();
+    mix(ASH, mix(ASH, CRIMSON, 0.25 + 0.6 * wave), (since / 0.5).min(1.0))
+}
+
 /// `flash` is the smoothed flashbang level, 0–1.
 pub fn render(tr: &Tracker, flash: f32, now: Instant, t: f32) -> Vec<Entry> {
     let Some(s) = tr.current(now) else { return Vec::new() };
@@ -120,19 +135,27 @@ pub fn render(tr: &Tracker, flash: f32, now: Instant, t: f32) -> Vec<Entry> {
         ys
     };
     let bottom = rows.last().copied().unwrap_or(1.0);
+    let dead = tr.dead_since.map(|d| now.saturating_duration_since(d).as_secs_f32());
     spots().iter().map(|k| {
-        // 1. team base
-        let mut c = team_base(s, k, t);
-        // 2. key states
-        if let Some(own) = key_state(s, k, t) {
-            c = own;
-        }
+        let mut c = match dead {
+            // dead: the death state replaces the team base and key layers
+            Some(since) => death(k, since, t),
+            None => {
+                // 1. team base
+                let mut c = team_base(s, k, t);
+                // 2. key states
+                if let Some(own) = key_state(s, k, t) {
+                    c = own;
+                }
+                c
+            }
+        };
         // 3. shaders
         if let Some(left) = bomb_left {
             let (bc, a) = bomb(k, left, s.defusekit && s.own, t);
             c = over(c, bc, a);
         }
-        if s.own && s.burning > 0 && (k.y - bottom).abs() < 0.05 {
+        if dead.is_none() && s.own && s.burning > 0 && (k.y - bottom).abs() < 0.05 {
             let flicker = 0.55 + 0.25 * (t * 23.0 + k.x * 17.0).sin() + 0.2 * (t * 37.0 + k.x * 5.0).sin();
             c = over(c, mix([200, 0, 0], FIRE, flicker), (s.burning as f32 / 255.0).max(0.4) * flicker.clamp(0.0, 1.0));
         }
@@ -158,15 +181,16 @@ pub fn render(tr: &Tracker, flash: f32, now: Instant, t: f32) -> Vec<Entry> {
             let edge = ((k.x - 0.5).abs() * 2.0).max((k.y - 0.5).abs() * 2.0);
             c = over(c, RED, edge.powi(3) * (1.0 - age / 0.35));
         }
-        if s.own && flash > 0.0 {
-            c = over(c, WHITE, flash);
+        // the flashbang over everything else
+        if dead.is_none() && flash > 0.0 {
+            c = over(c, WHITE, flash_white(flash));
         }
         (k.led, c, 1.0)
     }).collect()
 }
 
 /// A made-up moment, for `kludgekit gsi preview`: live-ct, freeze-t, low-ammo, bomb, bomb-kit,
-/// bomb-late, flashed, burning, kill, headshot, win, damage. `at` is seconds into it.
+/// bomb-late, flashed, burning, kill, headshot, win, damage, dead. `at` is seconds into it.
 pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     let (team, phase, bomb, kit, clip, burning, flashed) = match scene {
         "live-ct" => ("CT", "live", "", true, 30, 0, 0),
@@ -176,7 +200,7 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
         "bomb-kit" | "bomb-late" => ("CT", "live", "planted", true, 30, 0, 0),
         "flashed" => ("CT", "live", "", false, 30, 0, 200),
         "burning" => ("T", "live", "", false, 30, 255, 0),
-        "kill" | "headshot" | "win" | "damage" => ("CT", "live", "", true, 30, 0, 0),
+        "kill" | "headshot" | "win" | "damage" | "dead" => ("CT", "live", "", true, 30, 0, 0),
         _ => return None,
     };
     let j = crate::json::parse(&format!(r#"{{"provider":{{"appid":730,"steamid":"1"}},"map":{{"name":"de_dust2"}},
@@ -210,6 +234,9 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     // keep the snapshot fresh at `now`
     if let Some((_, t)) = tr.last.as_mut() {
         *t = now;
+    }
+    if scene == "dead" {
+        tr.dead_since = Some(start);
     }
     if elapsed > 0.0 {
         tr.bomb_planted_at = now.checked_sub(std::time::Duration::from_secs_f32(elapsed));
@@ -271,6 +298,21 @@ mod tests {
     }
 
     #[test]
+    fn death_covers_the_board_until_freeze_time() {
+        let now = Instant::now();
+        let mut tr = tracker("CT", "live", "", true, 30, "");
+        tr.dead_since = Some(now - Duration::from_secs(1));
+        let l = render(&tr, 1.0, now, 0.0);
+        let g = at(&l, "G");
+        assert!(g[0] > g[1] + 20 && g[0] < 160, "crimson over grey: {:?}", g);
+        assert_ne!(at(&l, "W"), WHITE, "no key layer");
+        assert_ne!(g, WHITE, "no flash while dead");
+        // the bomb still shows over it
+        tr.bomb_planted_at = Some(now - Duration::from_secs(37));
+        assert_eq!(at(&render(&tr, 0.0, now, 0.0), "G"), mix(at(&l, "G"), RED, 0.9));
+    }
+
+    #[test]
     fn the_bomb_shader() {
         let k = Spot { led: 0, id: "G", x: 0.5, y: 0.5 };
         assert_eq!(bomb(&k, 4.0, true, 0.0), (RED, 0.9));
@@ -310,6 +352,10 @@ mod tests {
         // stale: nothing
         assert!(render(&tr, 0.0, now + Duration::from_secs(20), 0.0).is_empty());
         assert_eq!(smooth_flash(0.0, 1.0, 0.016), 1.0);
+        // a partial flash is clearly white, over the key layer too
+        let part = render(&tr, 50.0 / 255.0, now, 0.0);
+        assert!(at(&part, "G").iter().all(|v| *v > 100), "{:?}", at(&part, "G"));
+        assert!(at(&part, "W") == WHITE && at(&part, "E")[0] > 100);
         assert!(smooth_flash(1.0, 0.0, 0.1) > 0.8);
     }
 }

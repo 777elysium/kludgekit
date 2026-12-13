@@ -473,7 +473,7 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                         }
                         0
                     }
-                    None => fail("scenes: live-ct freeze-t low-ammo bomb bomb-kit bomb-late flashed burning kill headshot win damage".into()),
+                    None => fail("scenes: live-ct freeze-t low-ammo bomb bomb-kit bomb-late flashed burning kill headshot win damage dead".into()),
                 }
             }
             Some("status") => {

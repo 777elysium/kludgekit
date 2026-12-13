@@ -68,9 +68,17 @@ pub struct Snapshot {
     pub bomb_left: Option<f32>,
     /// your own player (not someone you spectate) in a match
     pub own: bool,
+    /// the camera is on another player (`player.steamid` isn't yours)
+    pub spectating: bool,
     pub team: Option<Team>,
     pub health: i64,
-    pub flashed: i64,
+    /// the post had `player.state` (and `flashed` in it)
+    pub state_given: bool,
+    pub flashed_given: bool,
+    /// how blinded you are, 0–255
+    pub flashed: u8,
+    /// your deaths this match (`player.match_stats.deaths`), when the post has them
+    pub deaths: Option<i64>,
     pub burning: i64,
     pub defusekit: bool,
     pub round_kills: i64,
@@ -106,10 +114,19 @@ pub fn parse(j: &Json) -> Snapshot {
     let me = j.get("provider").and_then(|p| p.get("steamid")).and_then(|s| s.str());
     if let Some(p) = j.get("player") {
         s.team = Team::from(p.get("team").and_then(|t| t.str()));
-        s.own = p.get("activity").and_then(|a| a.str()) == Some("playing") && p.get("steamid").and_then(|v| v.str()) == me && me.is_some();
+        let id = p.get("steamid").and_then(|v| v.str());
+        s.own = p.get("activity").and_then(|a| a.str()) == Some("playing") && id == me && me.is_some();
+        s.spectating = id.is_some() && me.is_some() && id != me;
+        if s.own {
+            s.deaths = p.get("match_stats").and_then(|m| m.get("deaths")).and_then(|d| d.int());
+        }
         if let Some(st) = p.get("state") {
+            s.state_given = true;
             s.health = int(st.get("health"));
-            s.flashed = int(st.get("flashed"));
+            if let Some(f) = st.get("flashed").and_then(|v| v.int()) {
+                s.flashed = f.clamp(0, 255) as u8;
+                s.flashed_given = true;
+            }
             s.burning = int(st.get("burning"));
             s.defusekit = st.get("defusekit").and_then(|d| d.boolean()).unwrap_or(false);
             s.round_kills = int(st.get("round_kills"));
@@ -171,18 +188,46 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
     out
 }
 
+/// Whether this post shows you dead, given the one before (in a live round): your deaths went
+/// up, the camera moved to another player, or your state says 0 health or is missing.
+pub fn died(prev: Option<&Snapshot>, cur: &Snapshot) -> bool {
+    if cur.phase.as_deref() != Some("live") {
+        return false;
+    }
+    let more_deaths = matches!((prev.and_then(|p| p.deaths), cur.deaths), (Some(a), Some(b)) if b > a);
+    let no_state = !cur.state_given && (cur.own || cur.spectating);
+    more_deaths || cur.spectating || (cur.own && cur.state_given && cur.health == 0) || no_state
+}
+
 /// Follows the posts: the latest snapshot, recent events and the bomb clock.
 #[derive(Default)]
 pub struct Tracker {
     pub last: Option<(Snapshot, Instant)>,
+    /// since when you've been dead (until the next freeze time or you're back with health)
+    pub dead_since: Option<Instant>,
     pub bomb_planted_at: Option<Instant>,
     /// events with when they happened, newest last (kept a few seconds for the shaders)
     pub recent: Vec<(Event, Instant)>,
 }
 
 impl Tracker {
-    pub fn update(&mut self, s: Snapshot, now: Instant) {
-        if let Some((prev, _)) = &self.last {
+    pub fn update(&mut self, mut s: Snapshot, now: Instant) {
+        let prev = self.last.as_ref().map(|(p, _)| p);
+        // a post without the flash level keeps the last one (it decays in the renderer)
+        if !s.flashed_given {
+            s.flashed = prev.map(|p| p.flashed).unwrap_or(0);
+        }
+        if s.deaths.is_none() && s.own {
+            s.deaths = prev.and_then(|p| p.deaths);
+        }
+        // dead until the next round's freeze time, or until you're back with health
+        let alive_again = s.phase.as_deref() == Some("freezetime") || (s.own && s.state_given && s.health > 0 && !died(prev, &s));
+        if died(prev, &s) {
+            self.dead_since.get_or_insert(now);
+        } else if alive_again {
+            self.dead_since = None;
+        }
+        if let Some(prev) = prev {
             for e in events(prev, &s) {
                 self.recent.push((e, now));
             }
@@ -207,6 +252,10 @@ impl Tracker {
     /// The current snapshot, unless the game went quiet.
     pub fn current(&self, now: Instant) -> Option<&Snapshot> {
         self.last.as_ref().filter(|(_, at)| now.saturating_duration_since(*at) < STALE).map(|(s, _)| s)
+    }
+
+    pub fn dead(&self) -> bool {
+        self.dead_since.is_some()
     }
 
     /// Seconds left on the bomb (smooth between posts), while it's planted.
@@ -269,5 +318,87 @@ mod tests {
         tr.update(parse(&post("CT", "over", "defused", 100, 0, 0, "")), t1);
         assert_eq!(tr.bomb_left(t1), None);
         assert!(tr.current(t1 + STALE).is_none(), "goes stale");
+    }
+
+    #[test]
+    fn the_flash_level_survives_posts_without_it() {
+        let t0 = Instant::now();
+        let mut tr = Tracker::default();
+        let mut j = post("CT", "live", "", 100, 0, 0, "");
+        if let Some(Json::Obj(st)) = field(&mut j, "player").and_then(|p| field(p, "state")) {
+            st.retain(|(k, _)| k != "flashed");
+            st.push(("flashed".into(), Json::Num(200.0)));
+        }
+        tr.update(parse(&j), t0);
+        assert_eq!(tr.last.as_ref().unwrap().0.flashed, 200);
+        // the next post has no "flashed" (or no state at all): kept
+        let mut partial = post("CT", "live", "", 100, 0, 0, "");
+        if let Some(Json::Obj(st)) = field(&mut partial, "player").and_then(|p| field(p, "state")) {
+            st.retain(|(k, _)| k != "flashed");
+        }
+        tr.update(parse(&partial), t0);
+        assert_eq!(tr.last.as_ref().unwrap().0.flashed, 200);
+        let explicit = post("CT", "live", "", 100, 0, 0, ""); // says 0: cleared
+        tr.update(parse(&explicit), t0);
+        assert_eq!(tr.last.as_ref().unwrap().0.flashed, 0);
+    }
+
+    fn field<'a>(j: &'a mut Json, key: &str) -> Option<&'a mut Json> {
+        match j {
+            Json::Obj(fields) => fields.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn with_player(mut j: Json, f: impl FnOnce(&mut Vec<(String, Json)>)) -> Json {
+        if let Some(Json::Obj(p)) = field(&mut j, "player") {
+            f(p);
+        }
+        j
+    }
+
+    #[test]
+    fn death_is_seen_three_ways_and_ends_at_freeze_time() {
+        let t0 = Instant::now();
+        let alive = || with_player(post("CT", "live", "", 100, 0, 0, ""), |p| {
+            p.push(("match_stats".into(), crate::json::parse(r#"{"deaths":2}"#).unwrap()))
+        });
+        // a) deaths went up
+        let mut tr = Tracker::default();
+        tr.update(parse(&alive()), t0);
+        assert!(!tr.dead());
+        tr.update(parse(&with_player(post("CT", "live", "", 100, 0, 0, ""), |p| {
+            p.push(("match_stats".into(), crate::json::parse(r#"{"deaths":3}"#).unwrap()))
+        })), t0);
+        assert!(tr.dead(), "deaths went up");
+        // b) the camera moved to someone else
+        let mut tr = Tracker::default();
+        tr.update(parse(&alive()), t0);
+        tr.update(parse(&with_player(post("CT", "live", "", 100, 0, 0, ""), |p| {
+            for (k, v) in p.iter_mut() {
+                if k == "steamid" {
+                    *v = Json::Str("someone else".into());
+                }
+            }
+        })), t0);
+        assert!(tr.dead(), "spectating");
+        // c) 0 health, or no state at all
+        let mut tr = Tracker::default();
+        tr.update(parse(&alive()), t0);
+        tr.update(parse(&post("CT", "live", "", 0, 0, 0, "")), t0);
+        assert!(tr.dead(), "0 health");
+        let mut tr = Tracker::default();
+        tr.update(parse(&alive()), t0);
+        tr.update(parse(&with_player(post("CT", "live", "", 100, 0, 0, ""), |p| p.retain(|(k, _)| k != "state"))), t0);
+        assert!(tr.dead(), "no state");
+        // still dead through the end of the round, alive at the next freeze time
+        tr.update(parse(&with_player(post("CT", "over", "", 0, 0, 0, ""), |p| p.retain(|(k, _)| k != "state"))), t0);
+        assert!(tr.dead());
+        tr.update(parse(&post("CT", "freezetime", "", 100, 0, 0, "")), t0);
+        assert!(!tr.dead());
+        // not in a live round: no death (warmup, the menu)
+        let mut tr = Tracker::default();
+        tr.update(parse(&post("CT", "warmup", "", 0, 0, 0, "")), t0);
+        assert!(!tr.dead());
     }
 }
