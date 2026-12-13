@@ -12,7 +12,7 @@ SHA256SUMS.txt
 .env.*
 
 # personal settings: profiles and app state live in ~/.config/rk61-rgb, never in the repo
-profiles/
+/profiles/
 settings.json
 top-row.txt
 device.lock
