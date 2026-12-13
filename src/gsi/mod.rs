@@ -3,7 +3,7 @@
 //! Valve's official feature (tournament overlays and RGB keyboards use it); nothing is read from
 //! the game, so it's safe in online games.
 //!
-//! KludgeKit listens on 127.0.0.1 only (port 34210 unless set otherwise), and ignores posts
+//! KludgeKit listens on 127.0.0.1 only (port 47664 unless set otherwise), and ignores posts
 //! without its own token. CS2 is tracked in `cs2` and drawn by `profiles::cs2`; Dota 2 here.
 
 pub mod cs2;
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_PORT: u16 = 34210;
+pub const DEFAULT_PORT: u16 = 47664;
 
 /// The port from the settings.
 pub fn port() -> u16 {
@@ -444,9 +444,9 @@ mod tests {
 
     #[test]
     fn config_file_points_here_with_the_token() {
-        let t = config_text(Game::Cs2, "tok", 34210);
-        assert!(t.contains("\"uri\" \"http://127.0.0.1:34210/\"") && t.contains("\"token\" \"tok\""));
+        let t = config_text(Game::Cs2, "tok", 47664);
+        assert!(t.contains("\"uri\" \"http://127.0.0.1:47664/\"") && t.contains("\"token\" \"tok\""));
         assert!(t.contains("player_state") && t.contains("phase_countdowns"));
-        assert!(config_text(Game::Dota2, "tok", 34210).contains("abilities"));
+        assert!(config_text(Game::Dota2, "tok", 47664).contains("abilities"));
     }
 }

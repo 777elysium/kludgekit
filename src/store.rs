@@ -730,7 +730,8 @@ impl Store {
             settings.game_data = j.get("game_data").and_then(|v| v.boolean()).unwrap_or(true);
             settings.soh_path = j.get("soh_path").and_then(|v| v.str()).unwrap_or("").to_string();
             settings.gsi_cs2 = j.get("gsi_cs2").and_then(|v| v.boolean()).unwrap_or(true);
-            settings.gsi_port = j.get("gsi_port").and_then(|v| v.int()).filter(|p| (1024..=65535).contains(p))
+            // 34210 was briefly the default in a test build; the port stays 47664
+            settings.gsi_port = j.get("gsi_port").and_then(|v| v.int()).filter(|p| (1024..=65535).contains(p) && *p != 34210)
                 .map(|p| p as u16).unwrap_or(crate::gsi::DEFAULT_PORT);
             if let Some(n) = j.get("network") {
                 settings.net_bind = n.get("bind").and_then(|v| v.str()).map(str::trim).filter(|h| !h.is_empty())

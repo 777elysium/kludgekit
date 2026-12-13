@@ -291,7 +291,7 @@ KludgeKit gets game data in only two ways, and keeps them apart:
    game state integration: the game POSTs its state to an address named in a
    `gamestate_integration_*.cfg` file. **Settings → Game data → Counter-Strike 2 → Write config to
    CS2** (or `kludgekit gsi setup`, which also does Dota 2) writes `gamestate_integration_kludgekit.cfg`
-   into the game's cfg folder, pointing at `127.0.0.1:34210` (the port is in the same section) with
+   into the game's cfg folder, pointing at `127.0.0.1:47664` (the port is in the same section) with
    a token only this install knows; KludgeKit listens on this computer only and ignores posts
    without the token. Restart the game afterwards (and write the config again after changing the
    port). If CS2 isn't found, a copy is saved in KludgeKit's config folder, and **Copy config text**
