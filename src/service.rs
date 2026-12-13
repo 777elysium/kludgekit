@@ -521,6 +521,7 @@ pub fn run() -> i32 {
         // a Ship of Harkinian started any way, when the helper is allowed to read it
         spawn_restarting("ship of harkinian", crate::soh::watch_in_helper);
         spawn_restarting("resident evil 4", crate::re4::watch_in_helper);
+        spawn_restarting("resident evil 4 remake", crate::re4r::watch_in_helper);
         spawn_restarting("game state integration", crate::gsi::serve);
         spawn_restarting("nvforever", crate::nvforever::serve);
         spawn_restarting("nvforever log", crate::nvlog::watch_in_helper);

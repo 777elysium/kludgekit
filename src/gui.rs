@@ -121,6 +121,8 @@ struct App {
     soh_test_tunic: usize,
     /// Settings' Slay the Spire tests: the character and stance shown last.
     sts_test_char: usize,
+    /// Resident Evil 4 Remake: a folder chooser that's open (its answer comes here).
+    re4r_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
     sts_test_stance: usize,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
@@ -220,6 +222,7 @@ impl App {
             key_recharge_s: 0.0,
             soh_test_tunic: 0,
             sts_test_char: 0,
+            re4r_pick: None,
             sts_test_stance: 0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
@@ -2030,10 +2033,14 @@ impl App {
                 ui.label(RichText::new("Test:").small());
                 for scene in kludgekit::profiles::sts2::SCENES {
                     let secs = match scene { "block" | "damage" | "heal" | "forge" | "summon" => 1.5, "victory" => 2.5, _ => 3.0 };
-                    let label: String = scene.split('-').map(|w| {
-                        let mut c = w.chars();
-                        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-                    }).collect::<Vec<_>>().join(" ");
+                    let label: String = match scene {
+                        "no-moves" => "No moves".into(),
+                        "low-hp" => "Low HP".into(),
+                        other => {
+                            let mut c = other.chars();
+                            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                        }
+                    };
                     if ui.small_button(label).clicked() {
                         kludgekit::profiles::play_test("Slay the Spire 2 test", kludgekit::profiles::sts2::preview, scene.to_string(), secs);
                     }
@@ -2263,6 +2270,139 @@ impl App {
                     [r, g, b]; hidden_status is Hidden, Caution or Danger; rads run 0\u{2013}1000; hotkeys are 1\u{2013}8 in order. A \
                     rise in level, kills or crits (or \"crit\": true / \"kill\": true) plays its effect.");
                 ui.label(RichText::new(kludgekit::gsi::nvforever::EXAMPLE).monospace().small());
+            });
+        });
+
+        egui::CollapsingHeader::new("Resident Evil 4 (2023 remake)").id_salt("game-re4r").show(ui, |ui| {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "Through a small REFramework script KludgeKit installs into the game: it writes Leon's state to a file \
+                and KludgeKit reads it (nothing is read from the game's memory). The board in the zone's mood (village \
+                slate-blue, castle crimson-amber, island steel; violet and flame at the merchant or typewriter), WASD \
+                white, your quick-select slots on 1\u{2013}8, Space your knife (emerald-cyan as sharp as it is, red when \
+                broken), R strobing crimson on an empty magazine. A green, amber or pulsing crimson border for Fine, \
+                Caution and Danger; a crimson flash when hit, a herb-green wash when you heal, sparks on a parry, a \
+                crimson fade when Leon dies.");
+            match kludgekit::re4r::read_status() {
+                Some((j, age)) if age < 4 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let mut text = format!("\u{25cf} HP {}/{} ({})", n("hp"), n("max_hp"), s("health"));
+                    if j.get("ammo").is_some() {
+                        text += &format!(" \u{00b7} ammo {}", s("ammo"));
+                    }
+                    if j.get("knife").is_some() {
+                        text += &format!(" \u{00b7} knife {}%", n("knife"));
+                    }
+                    text += &format!(" \u{00b7} {}", s("zone"));
+                    if j.get("chapter").is_some() {
+                        text += &format!(", chapter {}", n("chapter"));
+                    }
+                    if j.get("merchant").and_then(|v| v.boolean()).unwrap_or(false) {
+                        text += " \u{00b7} at the merchant";
+                    }
+                    if j.get("paused").and_then(|v| v.boolean()).unwrap_or(false) {
+                        text += " \u{00b7} paused / cutscene";
+                    }
+                    ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                Some((_, age)) if age < 4 => {
+                    ui.label(RichText::new("\u{25cf} Connected \u{2014} on the title screen").small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                _ => status_line(ui, last("re4r.log", "Not seen yet")),
+            }
+            // the game folder: chosen, or found in the Steam libraries
+            if let Some(rx) = &self.re4r_pick {
+                if let Ok(answer) = rx.try_recv() {
+                    self.re4r_pick = None;
+                    match answer {
+                        Some(dir) => {
+                            self.store.settings.re4r_dir = dir;
+                            self.save();
+                        }
+                        None => self.say("No folder chooser found (kdialog or zenity); type the game's folder instead.", true),
+                    }
+                }
+            }
+            let found = kludgekit::gsi::re4r::game_dir(&self.store.settings.re4r_dir);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Game folder:").small());
+                let hint = kludgekit::gsi::re4r::game_dir("").map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "\u{2026}/steamapps/common/RESIDENT EVIL 4  BIOHAZARD RE4".into());
+                let r = ui.add(egui::TextEdit::singleline(&mut self.store.settings.re4r_dir).desired_width(300.0).hint_text(hint));
+                if r.lost_focus() {
+                    self.save();
+                }
+                if ui.add_enabled(self.re4r_pick.is_none(), egui::Button::new("Choose\u{2026}")).clicked() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let tries: [(&str, &[&str]); 2] = [("kdialog", &["--getexistingdirectory", "~", "--title", "Resident Evil 4's folder"]),
+                                                           ("zenity", &["--file-selection", "--directory", "--title=Resident Evil 4's folder"])];
+                        let mut answer = None;
+                        for (prog, args) in tries {
+                            if let Ok(out) = std::process::Command::new(prog).args(args).output() {
+                                let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                answer = Some(if out.status.success() { dir } else { String::new() });
+                                break;
+                            }
+                        }
+                        let _ = tx.send(match answer {
+                            Some(d) if d.is_empty() => return, // cancelled
+                            other => other,
+                        });
+                        ctx.request_repaint();
+                    });
+                    self.re4r_pick = Some(rx);
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(found.is_some(), egui::Button::new("Install Lua script"))
+                    .on_hover_text("Copies kludgekit_re4r.lua into the game's reframework/autorun folder").clicked()
+                {
+                    match kludgekit::gsi::re4r::install_script(found.as_ref().unwrap()) {
+                        Ok(kludgekit::gsi::re4r::Install::Done(p)) => self.say(format!("Installed {}. Start the game; the keys light once Leon is in control.", p.display()), false),
+                        Ok(kludgekit::gsi::re4r::Install::NeedsReframework(p)) => self.say(format!("Installed {}, but REFramework isn't in the game folder yet: put its dinput8.dll there, and add the Steam launch option WINEDLLOVERRIDES=\"dinput8.dll=n,b\" %command%", p.display()), true),
+                        Err(e) => self.say(format!("Couldn't install the script: {}", e), true),
+                    }
+                }
+                let text = match &found {
+                    Some(p) if p.join("dinput8.dll").exists() => format!("REFramework found in {}", p.display()),
+                    Some(p) => format!("{} (REFramework not installed yet)", p.display()),
+                    None => "Game folder not found; choose it above".to_string(),
+                };
+                ui.label(RichText::new(text).small().color(Color32::GRAY));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::re4r::SCENES {
+                    let (label, secs) = match scene {
+                        "village" => ("Village", 3.0),
+                        "castle" => ("Castle", 3.0),
+                        "island" => ("Island", 3.0),
+                        "merchant" => ("Merchant", 3.0),
+                        "caution" => ("Caution", 3.0),
+                        "danger" => ("Danger", 3.0),
+                        "empty-mag" => ("Empty magazine", 3.0),
+                        "knife-broken" => ("Knife broken", 3.0),
+                        "damage" => ("Damage", 1.5),
+                        "heal" => ("Heal", 2.0),
+                        "parry" => ("Parry", 1.5),
+                        _ => ("Death", 4.0),
+                    };
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Resident Evil 4 Remake test", kludgekit::profiles::re4r::preview, scene.to_string(), secs);
+                    }
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("re4r-guide").show(ui, |ui| {
+                help(ui, "1. Put REFramework's dinput8.dll in the game folder, and add the Steam launch option \
+                    WINEDLLOVERRIDES=\"dinput8.dll=n,b\" %command% (Proton). 2. Press Install Lua script. 3. Play: the script \
+                    writes reframework/data/kludgekit_re4r.json whenever something changes (up to 25 times a second, and \
+                    once a second anyway), and KludgeKit lets go three seconds after it stops. In the game, REFramework's \
+                    menu (Insert) \u{2192} Script Generated UI \u{2192} KludgeKit shows what the script could read; anything it \
+                    couldn't find (the magazine size, reloading, quick-select slots, the typewriter) is left out and those \
+                    keys stay off.");
+                ui.label(RichText::new(kludgekit::gsi::re4r::EXAMPLE).monospace().small());
             });
         });
 

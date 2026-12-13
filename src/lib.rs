@@ -27,6 +27,7 @@ pub mod profiles;
 pub mod protocol;
 pub mod nvforever;
 pub mod re4;
+pub mod re4r;
 pub mod reactive;
 pub mod report;
 pub mod service;

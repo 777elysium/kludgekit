@@ -11,6 +11,7 @@ pub mod soh;
 pub mod sts;
 pub mod sts2;
 pub mod nvforever;
+pub mod re4r;
 mod soh_scenes;
 
 use crate::json::Json;

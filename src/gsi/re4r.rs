@@ -1,0 +1,335 @@
+//! Resident Evil 4 (2023) game state, from the REFramework script KludgeKit ships
+//! (`extras/reframework/autorun/kludgekit_re4r.lua`): it writes
+//! `<game>/reframework/data/kludgekit_re4r.json` while the game runs, and this reads it. Nothing
+//! is read from the game's memory by KludgeKit. `profiles::re4r` draws it; `crate::re4r` runs it.
+//!
+//! ```json
+//! {"in_game":true,"current_hp":1000,"max_hp":1200,"health_state":"Fine","weapon_id":4000,
+//!  "weapon_ammo":7,"weapon_max_ammo":10,"is_reloading":false,"knife_durability_pct":64,
+//!  "knife_uses":12,"quick_slots":[true,true,false,true,false,false,false,true],
+//!  "in_merchant_or_typewriter":false,"in_cutscene_or_pause":false,"chapter":3,
+//!  "chapter_zone":"Village","at":1797180000}
+//! ```
+
+use crate::json::Json;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+/// The script rewrites the file at least once a second while the game runs.
+pub const STALE: Duration = Duration::from_secs(3);
+pub const FILE_NAME: &str = "kludgekit_re4r.json";
+/// The game's folder in a Steam library (two spaces after the 4).
+pub const GAME_DIR: &str = "RESIDENT EVIL 4  BIOHAZARD RE4";
+/// The script, for Install Lua script.
+pub const SCRIPT: &str = include_str!("../../extras/reframework/autorun/kludgekit_re4r.lua");
+pub const SCRIPT_NAME: &str = "kludgekit_re4r.lua";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Village,
+    Castle,
+    Island,
+    Unknown,
+}
+
+impl Zone {
+    fn from(s: &str) -> Zone {
+        match s.to_ascii_lowercase().as_str() {
+            "village" => Zone::Village,
+            "castle" => Zone::Castle,
+            "island" => Zone::Island,
+            _ => Zone::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Fine,
+    Caution,
+    Danger,
+}
+
+impl Health {
+    /// The game's own bands are close to these: caution at half, danger at a quarter.
+    pub fn of(hp: i64, max: i64) -> Health {
+        if max <= 0 || hp * 4 <= max {
+            Health::Danger
+        } else if hp * 2 <= max {
+            Health::Caution
+        } else {
+            Health::Fine
+        }
+    }
+    fn from(s: &str) -> Option<Health> {
+        match s.to_ascii_lowercase().as_str() {
+            "fine" => Some(Health::Fine),
+            "caution" => Some(Health::Caution),
+            "danger" => Some(Health::Danger),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub in_game: bool,
+    pub hp: i64,
+    pub max_hp: i64,
+    pub health: Health,
+    /// rounds loaded, for a gun in hand
+    pub ammo: Option<i64>,
+    pub max_ammo: Option<i64>,
+    pub reloading: bool,
+    /// 0–100, once the knife has been used this session
+    pub knife: Option<i64>,
+    /// every knife slash, parry or stealth kill counts one
+    pub knife_uses: Option<i64>,
+    pub quick_slots: Option<[bool; 8]>,
+    pub merchant: bool,
+    pub paused: bool,
+    pub zone: Zone,
+    pub chapter: Option<i64>,
+}
+
+fn int(j: &Json, k: &str) -> Option<i64> {
+    j.get(k).and_then(|v| v.int())
+}
+
+fn flag(j: &Json, k: &str) -> bool {
+    j.get(k).and_then(|v| v.boolean()).unwrap_or(false)
+}
+
+impl Snapshot {
+    pub fn from_json(j: &Json) -> Option<Snapshot> {
+        let hp = int(j, "current_hp");
+        let max_hp = int(j, "max_hp").unwrap_or(0);
+        let mut s = Snapshot {
+            in_game: j.get("in_game").and_then(|v| v.boolean()).unwrap_or(hp.is_some()),
+            hp: hp.unwrap_or(0).max(0),
+            max_hp,
+            health: Health::Fine,
+            ammo: int(j, "weapon_ammo"),
+            max_ammo: int(j, "weapon_max_ammo"),
+            reloading: flag(j, "is_reloading"),
+            knife: int(j, "knife_durability_pct").map(|p| p.clamp(0, 100)),
+            knife_uses: int(j, "knife_uses"),
+            quick_slots: None,
+            merchant: flag(j, "in_merchant_or_typewriter"),
+            paused: flag(j, "in_cutscene_or_pause"),
+            zone: Zone::from(j.get("chapter_zone").and_then(|v| v.str()).unwrap_or("")),
+            chapter: int(j, "chapter"),
+        };
+        s.health = j.get("health_state").and_then(|v| v.str()).and_then(Health::from).unwrap_or(Health::of(s.hp, s.max_hp));
+        if let Some(Json::Arr(slots)) = j.get("quick_slots") {
+            let mut q = [false; 8];
+            for (i, v) in slots.iter().take(8).enumerate() {
+                q[i] = v.boolean().unwrap_or(false);
+            }
+            s.quick_slots = Some(q);
+        }
+        Some(s)
+    }
+
+    pub fn dead(&self) -> bool {
+        self.in_game && self.max_hp > 0 && self.hp <= 0
+    }
+
+    /// A gun with an empty magazine, or reloading.
+    pub fn needs_reload(&self) -> bool {
+        self.reloading || self.ammo == Some(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Damage,
+    Heal,
+    ParryOrMelee,
+    Death,
+}
+
+pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
+    let mut out = Vec::new();
+    if !(prev.in_game && cur.in_game) {
+        return out;
+    }
+    if cur.dead() && !prev.dead() {
+        out.push(Event::Death);
+        return out;
+    }
+    if cur.max_hp > 0 && prev.max_hp > 0 && !prev.dead() {
+        if cur.hp < prev.hp {
+            out.push(Event::Damage);
+        } else if cur.hp > prev.hp {
+            out.push(Event::Heal);
+        }
+    }
+    if matches!((prev.knife_uses, cur.knife_uses), (Some(a), Some(b)) if b > a) {
+        out.push(Event::ParryOrMelee);
+    }
+    out
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    pub last: Option<(Snapshot, Instant)>,
+    pub recent: Vec<(Event, Instant)>,
+    pub dead_since: Option<Instant>,
+}
+
+impl Tracker {
+    pub fn update(&mut self, s: Snapshot, now: Instant) {
+        if let Some((prev, _)) = &self.last {
+            for e in events(prev, &s) {
+                self.recent.push((e, now));
+            }
+        }
+        if s.dead() {
+            self.dead_since.get_or_insert(now);
+        } else {
+            self.dead_since = None;
+        }
+        self.recent.retain(|(_, t)| now.saturating_duration_since(*t) < Duration::from_secs(3));
+        self.last = Some((s, now));
+    }
+
+    /// The file is still being written (unchanged state).
+    pub fn touch(&mut self, now: Instant) {
+        if let Some((_, at)) = self.last.as_mut() {
+            *at = now;
+        }
+    }
+
+    pub fn current(&self, now: Instant) -> Option<&Snapshot> {
+        self.last.as_ref().filter(|(_, at)| now.saturating_duration_since(*at) < STALE).map(|(s, _)| s)
+    }
+
+    pub fn since(&self, e: Event, now: Instant, within: f32) -> Option<f32> {
+        self.recent.iter().rev().find(|(x, _)| *x == e)
+            .map(|(_, at)| now.saturating_duration_since(*at).as_secs_f32()).filter(|a| *a < within)
+    }
+}
+
+// ---- the game folder and the file ----
+
+/// The game folder: the one set in Settings, else the first Steam library that has it.
+pub fn game_dir(chosen: &str) -> Option<PathBuf> {
+    let chosen = chosen.trim();
+    if !chosen.is_empty() {
+        return Some(PathBuf::from(chosen));
+    }
+    crate::gsi::steam_libraries().into_iter().map(|l| l.join("steamapps/common").join(GAME_DIR)).find(|p| p.is_dir())
+}
+
+pub fn state_file(game: &Path) -> PathBuf {
+    game.join("reframework/data").join(FILE_NAME)
+}
+
+/// The file's state, if it was written in the last `STALE`.
+pub fn read_fresh(path: &Path) -> Option<Snapshot> {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    if SystemTime::now().duration_since(modified).map(|a| a > STALE).unwrap_or(false) {
+        return None;
+    }
+    Snapshot::from_json(&crate::json::parse(std::fs::read_to_string(path).ok()?.trim())?)
+}
+
+/// What Install Lua script found and did.
+#[derive(Debug, PartialEq)]
+pub enum Install {
+    /// written; REFramework's dinput8.dll is there too
+    Done(PathBuf),
+    /// written, but REFramework isn't installed yet
+    NeedsReframework(PathBuf),
+}
+
+/// Copies the script into `<game>/reframework/autorun/`.
+pub fn install_script(game: &Path) -> Result<Install, String> {
+    if !game.join("re4.exe").exists() && !game.join("reframework").is_dir() {
+        return Err(format!("{} doesn't look like the game's folder (no re4.exe)", game.display()));
+    }
+    let dir = game.join("reframework/autorun");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+    std::fs::create_dir_all(game.join("reframework/data")).map_err(|e| format!("{}: {}", game.display(), e))?;
+    let path = dir.join(SCRIPT_NAME);
+    std::fs::write(&path, SCRIPT).map_err(|e| format!("{}: {}", path.display(), e))?;
+    Ok(if game.join("dinput8.dll").exists() { Install::Done(path) } else { Install::NeedsReframework(path) })
+}
+
+/// A state for tests, previews and the Settings test buttons: `EXAMPLE` with fields replaced.
+pub const EXAMPLE: &str = r#"{"in_game": true, "current_hp": 1000, "max_hp": 1200, "health_state": "Fine",
+ "weapon_id": 4000, "weapon_ammo": 7, "weapon_max_ammo": 10, "is_reloading": false,
+ "knife_durability_pct": 64, "knife_uses": 12,
+ "quick_slots": [true, true, false, true, false, false, false, true],
+ "in_merchant_or_typewriter": false, "in_cutscene_or_pause": false,
+ "chapter": 3, "chapter_zone": "Village"}"#;
+
+pub fn sample(changes: &[(&str, Json)]) -> Snapshot {
+    let Some(Json::Obj(mut fields)) = crate::json::parse(EXAMPLE) else { unreachable!() };
+    for (k, v) in changes {
+        match fields.iter_mut().find(|(name, _)| name == k) {
+            Some(f) => f.1 = v.clone(),
+            None => fields.push((k.to_string(), v.clone())),
+        }
+    }
+    Snapshot::from_json(&Json::Obj(fields)).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::{n, s};
+
+    #[test]
+    fn reads_the_scripts_file() {
+        let p = Snapshot::from_json(&crate::json::parse(EXAMPLE).unwrap()).unwrap();
+        assert_eq!((p.in_game, p.hp, p.max_hp, p.health, p.ammo, p.max_ammo, p.knife, p.zone, p.chapter),
+                   (true, 1000, 1200, Health::Fine, Some(7), Some(10), Some(64), Zone::Village, Some(3)));
+        assert_eq!(p.quick_slots, Some([true, true, false, true, false, false, false, true]));
+        // health from the numbers when the script leaves it out
+        let q = Snapshot::from_json(&crate::json::parse(r#"{"current_hp":250,"max_hp":1200}"#).unwrap()).unwrap();
+        assert_eq!((q.health, q.ammo, q.knife, q.zone, q.quick_slots), (Health::Danger, None, None, Zone::Unknown, None));
+        assert_eq!(Health::of(600, 1200), Health::Caution);
+        assert_eq!(Health::of(601, 1200), Health::Fine);
+        assert!(sample(&[("weapon_ammo", n(0))]).needs_reload());
+        assert!(sample(&[("is_reloading", Json::Bool(true))]).needs_reload());
+    }
+
+    #[test]
+    fn events_between_states() {
+        let a = sample(&[]);
+        assert_eq!(events(&a, &sample(&[("current_hp", n(800))])), vec![Event::Damage]);
+        assert_eq!(events(&a, &sample(&[("current_hp", n(1200))])), vec![Event::Heal]);
+        assert_eq!(events(&a, &sample(&[("knife_uses", n(13))])), vec![Event::ParryOrMelee]);
+        assert_eq!(events(&a, &sample(&[("current_hp", n(0))])), vec![Event::Death]);
+        assert_eq!(events(&a, &sample(&[("chapter_zone", s("Castle"))])), vec![]);
+        // menus and loading (no player) make no events
+        assert_eq!(events(&sample(&[("in_game", Json::Bool(false))]), &sample(&[("current_hp", n(10))])), vec![]);
+        let t0 = Instant::now();
+        let mut tr = Tracker::default();
+        tr.update(a, t0);
+        tr.update(sample(&[("current_hp", n(0))]), t0);
+        assert!(tr.dead_since.is_some());
+        assert!(tr.current(t0 + STALE).is_none());
+    }
+
+    #[test]
+    fn installs_the_script_and_reads_fresh_files() {
+        let dir = std::env::temp_dir().join(format!("kk-re4r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(install_script(&dir).is_err(), "not the game's folder");
+        std::fs::write(dir.join("re4.exe"), "").unwrap();
+        assert!(matches!(install_script(&dir), Ok(Install::NeedsReframework(_))));
+        std::fs::write(dir.join("dinput8.dll"), "").unwrap();
+        let Ok(Install::Done(path)) = install_script(&dir) else { panic!() };
+        assert_eq!(std::fs::read_to_string(path).unwrap(), SCRIPT);
+        let file = state_file(&dir);
+        assert!(read_fresh(&file).is_none());
+        std::fs::write(&file, EXAMPLE).unwrap();
+        assert_eq!(read_fresh(&file).unwrap().hp, 1000);
+        assert_eq!(game_dir(" /x/y "), Some(PathBuf::from("/x/y")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

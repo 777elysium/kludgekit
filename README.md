@@ -383,6 +383,48 @@ addresses. `kludgekit re4 doctor` checks each step while the game runs;
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
 in `src/overlay.rs`).
 
+## Resident Evil 4 (2023 remake)
+
+The remake lights the keyboard through a small REFramework script that KludgeKit ships
+(`extras/reframework/autorun/kludgekit_re4r.lua`): plain Lua on REFramework's own API, no
+extra DLLs. It writes Leon's state to `reframework/data/kludgekit_re4r.json` whenever something
+changes (up to 25 times a second, and once a second anyway), and the helper reads that file.
+KludgeKit itself reads nothing from the game.
+
+1. Put REFramework's `dinput8.dll` in the game folder (`…/steamapps/common/RESIDENT EVIL 4
+   BIOHAZARD RE4`, two spaces after the 4), and on Proton add the Steam launch option
+   `WINEDLLOVERRIDES="dinput8.dll=n,b" %command%`.
+2. **Settings → Game data → Resident Evil 4 (2023 remake) → Install Lua script** (or
+   `kludgekit re4r install [FOLDER]`). The game folder is found in your Steam libraries, or
+   chosen there.
+3. Play. The board goes back to your profile three seconds after the file stops changing.
+
+The script reads health, the weapon and its loaded rounds, the knife's durability (from the
+knife the game last wore down), the chapter (village 1–6, castle 7–11, island 12–16),
+cutscenes, the pause menu and the merchant, using type and method names that other REFramework
+mods rely on. The magazine size (otherwise the most rounds seen in that weapon), reloading, the
+quick-select slots and the typewriter are best guesses: REFramework's menu (Insert → Script
+Generated UI → KludgeKit) and `reframework/data/kludgekit_re4r_status.txt` say which of them it
+found, and anything it can't read is left out (those keys stay off).
+
+The board, in three layers:
+
+1. **Zone mood** at about a quarter: village slate-blue, castle crimson-amber, island steel;
+   merchant violet with a flame flicker at the merchant or typewriter. Cutscenes and the pause
+   menu dim the board and hide the combat keys.
+2. **Keys:** WASD white; the assigned quick-select slots on 1–8 (amber 1–4, cyan 5–8); Space the
+   knife, emerald-cyan as bright as it is sharp and a dim red pulse once it breaks; R strobing
+   crimson on an empty magazine or while reloading.
+3. **Events:** a health border round the unlit keys (faint green when Fine, amber on Caution, a
+   slow pulsing crimson bleed in Danger); a sharp crimson edge flash when hit; a herb-green wash
+   rising when you heal; white-gold sparks from the space bar on a parry or knife hit; a slow
+   crimson fade when Leon dies.
+
+Settings shows the live readout (HP, ammo, knife, zone and chapter) and a test button for each
+of the 12 looks; `kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`, `castle`,
+`island`, `merchant`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`,
+`parry`, `death`). The 2005 game's support above is unchanged.
+
 ## Game lighting
 
 **Settings → Game data → Show game data on the keys** (on by default) is all there is to it:
