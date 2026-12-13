@@ -117,6 +117,8 @@ struct App {
     /// Flask: effect duration and recharge (0 = none), seconds.
     key_duration_s: f32,
     key_recharge_s: f32,
+    /// Settings' SoH "Toggle tunic" test: which tunic it showed last.
+    soh_test_tunic: usize,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
     detected_at: std::time::Instant,
@@ -213,6 +215,7 @@ impl App {
             key_cooldown_s: 5.0,
             key_duration_s: 4.0,
             key_recharge_s: 0.0,
+            soh_test_tunic: 0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
             map_clear_others: false,
@@ -1932,9 +1935,40 @@ impl App {
         });
 
         egui::CollapsingHeader::new("Ship of Harkinian").id_salt("game-soh").show(ui, |ui| {
-            help(ui, "Hearts on the number and Q rows, magic on the A row, rupees on the Z row, your tunic on Space and the \
-                time of day on the bottom row.");
-            status_line(ui, last("soh.log", "Not seen yet"));
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "Read from the game's save data while it runs. The board takes your tunic's colour (Kokiri green, \
+                Goron red, Zora blue), warmer by day and twilight blue at night on the overworld, violet in dungeons and \
+                darker in boss rooms. WASD white; J K L your C-left, C-down, C-right items in their colours (dim without \
+                ammo or magic); at two hearts or less the outer keys beat crimson. A golden fanfare rises on a new item, \
+                the edges bleed red when you're hit, a fairy wash rises when you heal, the board fades red when Link falls.");
+            let (text, good) = match kludgekit::soh::read_status() {
+                Some((j, age)) if age < 3 => {
+                    let n = |k: &str| j.get(k).and_then(|v| match v { kludgekit::json::Json::Num(n) => Some(*n), _ => None }).unwrap_or(0.0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    (format!("\u{25cf} Reading the game \u{2014} {} of {} hearts \u{00b7} {} tunic \u{00b7} {}",
+                             n("hearts"), n("max_hearts"), s("tunic"), s("scene")), true)
+                }
+                _ => (last("soh.log", "Not seen yet").1, false),
+            };
+            ui.label(RichText::new(text).small().color(if good { Color32::from_rgb(74, 222, 128) } else { Color32::GRAY }));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                let test = |ui: &mut egui::Ui, label: &str, scene: &str, secs: f32| {
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Ship of Harkinian test", kludgekit::profiles::soh::preview, scene.to_string(), secs);
+                    }
+                };
+                if ui.small_button("Toggle tunic").clicked() {
+                    self.soh_test_tunic = (self.soh_test_tunic + 1) % 3;
+                    let scene = ["kokiri-day", "goron-day", "zora-day"][self.soh_test_tunic];
+                    kludgekit::profiles::play_test("Ship of Harkinian test", kludgekit::profiles::soh::preview, scene.to_string(), 3.0);
+                }
+                test(ui, "Low hearts", "low-hearts", 4.0);
+                test(ui, "Item get", "item-get", 2.5);
+                test(ui, "Damage", "damage", 1.5);
+                test(ui, "Heal", "heal", 2.0);
+                test(ui, "Death", "death", 5.0);
+            });
             if !kludgekit::perm::game_read_allowed() {
                 help(ui, "Without the permission above, start the game from here:");
                 ui.horizontal(|ui| {

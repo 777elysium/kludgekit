@@ -22,7 +22,6 @@
 
 use crate::overlay::Entry;
 use crate::procmem::{self, Error, Mem};
-use crate::spire::{add_flash, Flash};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -102,114 +101,6 @@ pub fn parse(b: &[u8]) -> Option<State> {
     sane.then_some(s)
 }
 
-const HEART: [u8; 3] = [230, 0, 30];
-const HEART_DD: [u8; 3] = [255, 90, 120];
-const EMPTY_HEART: [u8; 3] = [45, 0, 8];
-const MAGIC: [u8; 3] = [30, 210, 70];
-const EMPTY_MAGIC: [u8; 3] = [0, 35, 10];
-const RUPEE: [u8; 3] = [255, 185, 0];
-const RUPEE_FULL: [u8; 3] = [40, 230, 90];
-const EMPTY_RUPEE: [u8; 3] = [30, 20, 0];
-
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    let t = t.clamp(0.0, 1.0);
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
-}
-
-/// The smallest wallet (99, 200, 500, 999 rupees) that holds this many.
-pub fn wallet_for(rupees: i16) -> i16 {
-    [99, 200, 500, 999].into_iter().find(|w| rupees <= *w).unwrap_or(9999)
-}
-
-/// `fell`: health has gone from above zero to zero while being watched (not just read as zero).
-pub fn render(s: Option<&State>, t: f32, flash: Option<Flash>, now: Instant) -> Vec<Entry> {
-    render_with(s, t, flash, now, true)
-}
-
-pub fn render_with(s: Option<&State>, t: f32, flash: Option<Flash>, now: Instant, fell: bool) -> Vec<Entry> {
-    let Some(s) = s else { return Vec::new() };
-    if s.health == 0 && !fell {
-        return Vec::new(); // zero health we never saw drop: not to be trusted
-    }
-    let mut out: Vec<Entry> = Vec::new();
-    let mut put = |id: &str, c: [u8; 3], a: f32| {
-        if let Some(k) = crate::protocol::key_by_id(id) {
-            out.push((k.led, c, a));
-        }
-    };
-    let pulse = |speed: f32| 0.5 + 0.5 * (t * speed).sin();
-    if s.health == 0 {
-        for k in crate::protocol::layout() {
-            put(k.id, [200, 0, 0], 0.3 + 0.5 * pulse(2.0)); // Link fell
-        }
-        return out;
-    }
-    // hearts: two rows of ten, like the game
-    let hearts = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"];
-    let containers = (s.capacity / 16) as usize;
-    let low = s.health <= 16;
-    let full = if s.double_defense { HEART_DD } else { HEART };
-    for (i, id) in hearts.iter().enumerate().take(containers) {
-        let fill = ((s.health as f32 - i as f32 * 16.0) / 16.0).clamp(0.0, 1.0);
-        let mut c = if fill <= 0.0 { EMPTY_HEART } else { mix(EMPTY_HEART, full, 0.35 + 0.65 * fill) };
-        if low && fill > 0.0 {
-            c = mix(EMPTY_HEART, c, 0.35 + 0.65 * pulse(7.0));
-        }
-        put(id, c, 1.0);
-    }
-    // magic
-    if s.magic_level > 0 {
-        let row = ["A", "S", "D", "F", "G", "H", "J", "K", "L", "Semicolon", "Quote"];
-        let frac = (s.magic as f32 / (s.magic_level as f32 * 48.0)).clamp(0.0, 1.0);
-        let lit = frac * row.len() as f32;
-        for (i, id) in row.iter().enumerate() {
-            put(id, mix(EMPTY_MAGIC, MAGIC, (lit - i as f32).clamp(0.0, 1.0)), 0.95);
-        }
-    }
-    // rupees
-    let row = ["Z", "X", "C", "V", "B", "N", "M", "Comma", "Period", "Slash"];
-    let wallet = wallet_for(s.rupees);
-    let colour = if s.rupees >= wallet { RUPEE_FULL } else { RUPEE };
-    let lit = (s.rupees as f32 / wallet as f32).clamp(0.0, 1.0) * row.len() as f32;
-    for (i, id) in row.iter().enumerate() {
-        put(id, mix(EMPTY_RUPEE, colour, (lit - i as f32).clamp(0.0, 1.0)), 0.9);
-    }
-    // the tunic on Space, the time of day on the rest of the bottom row
-    if let Some(tunic) = s.tunic {
-        let c = match tunic {
-            2 => [230, 40, 20],  // Goron
-            3 => [30, 90, 255],  // Zora
-            _ => [20, 170, 40], // Kokiri
-        };
-        put("Space", c, 0.95);
-    }
-    let sky = sky_colour(s.day_time);
-    for id in ["LCtrl", "Win", "LAlt", "RAlt", "Menu", "RCtrl", "Fn"] {
-        put(id, sky, 0.9);
-    }
-    add_flash(&mut out, flash, now);
-    out
-}
-
-/// The sky for a time of day: night dark blue, dawn and dusk orange, day sky blue.
-pub fn sky_colour(day_time: u16) -> [u8; 3] {
-    const NIGHT: [u8; 3] = [8, 14, 60];
-    const GLOW: [u8; 3] = [255, 110, 20];
-    const DAY: [u8; 3] = [80, 170, 255];
-    let h = day_time as f32 / 65536.0 * 24.0; // hours
-    match h {
-        h if h < 5.0 || h >= 19.5 => NIGHT,
-        h if h < 6.5 => mix(NIGHT, GLOW, (h - 5.0) / 1.5),
-        h if h < 8.0 => mix(GLOW, DAY, (h - 6.5) / 1.5),
-        h if h < 17.0 => DAY,
-        h if h < 18.5 => mix(DAY, GLOW, (h - 17.0) / 1.5),
-        h => mix(GLOW, NIGHT, (h - 18.5) / 1.0),
-    }
-}
-
-/// Ship of Harkinian's Inventory, after its enlarged equipment structs (ItemEquips is 0x12 bytes
-/// there, not 0x0A): items at 0x8C, ammo at 0xA4, defenceHearts at 0xE7, gsTokens at 0xE8.
 const ITEMS_AT: usize = 0x8C;
 /// equips.equipment: the sword, shield, tunic and boots worn.
 const EQUIP_AT: usize = 0x88;
@@ -368,21 +259,16 @@ pub fn run(launch: Option<Vec<String>>) -> i32 {
         _ => None,
     };
     let me = std::process::id() as i32;
-    let sender = crate::overlay::Sender::new(SOURCE);
-    let start = Instant::now();
+    let mut painter = Painter::new();
     let mut mem: Option<Mem> = None;
     let mut base: Option<u64> = None;
-    let mut last: Option<State> = None;
-    let mut flash: Option<Flash> = None;
-    let mut sent: Option<(Vec<Entry>, Instant)> = None;
     let mut next_look = Instant::now();
     let mut said_permission = false;
     let mut said_waiting = false;
-    let mut alive = false;
     loop {
         if let Some(c) = child.as_mut() {
             if let Ok(Some(_)) = c.try_wait() {
-                sender.send(&[]);
+                painter.clear();
                 status("the game closed");
                 return 0;
             }
@@ -437,7 +323,7 @@ pub fn run(launch: Option<Vec<String>>) -> i32 {
                 let mut buf = [0u8; SCORE_BLOCK];
                 match m.read(b, &mut buf) {
                     Ok(()) => match parse(&buf) {
-                        Some(s) => state = Some(s),
+                        Some(_) => state = Some(buf),
                         None => base = None, // back at the title screen, or moved: look again
                     },
                     Err(Error::Gone) => {
@@ -449,29 +335,82 @@ pub fn run(launch: Option<Vec<String>>) -> i32 {
                 }
             }
         }
-        if let (Some(s), Some(prev)) = (&state, &last) {
-            if s.health < prev.health && s.capacity == prev.capacity {
-                flash = Some(Flash([255, 0, 0], now));
-            } else if s.health > prev.health && s.capacity == prev.capacity {
-                flash = Some(Flash([0, 255, 80], now));
-            }
-        }
-        match &state {
-            Some(s) if s.health > 0 => alive = true,
-            None => alive = false,
-            _ => {}
-        }
-        last = state.clone();
-        let fell = alive && state.as_ref().map(|s| s.health == 0).unwrap_or(false);
-        let layer = render_with(state.as_ref(), start.elapsed().as_secs_f32(), flash, now, fell);
-        let changed = sent.as_ref().map(|(l, _)| l != &layer).unwrap_or(true);
-        let stale = sent.as_ref().map(|(_, t)| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
-        if (changed || stale) && (state.is_some() || sent.as_ref().map(|(l, _)| !l.is_empty()).unwrap_or(false)) {
-            sender.send(&layer);
-            sent = Some((layer, now));
-        }
+        painter.tick(state.as_ref().map(|b| &b[..]), now);
         std::thread::sleep(Duration::from_millis(33));
     }
+}
+
+/// Turns save-data reads into the game layer: the provider (`gsi::soh`) finds what changed,
+/// the profile (`profiles::soh`) draws it. Also writes `soh_status.json` for Settings.
+struct Painter {
+    sender: crate::overlay::Sender,
+    tracker: crate::gsi::soh::Tracker,
+    start: Instant,
+    sent: Option<(Vec<Entry>, Instant)>,
+    said: Instant,
+}
+
+impl Painter {
+    fn new() -> Painter {
+        Painter { sender: crate::overlay::Sender::new(SOURCE), tracker: Default::default(), start: Instant::now(), sent: None,
+                  said: Instant::now() - Duration::from_secs(5) }
+    }
+
+    /// One frame: `read` is this moment's save data, when there is a loaded save.
+    fn tick(&mut self, read: Option<&[u8]>, now: Instant) {
+        if let Some(snap) = read.and_then(crate::gsi::soh::Snapshot::from_save) {
+            if self.said.elapsed() >= Duration::from_secs(1) {
+                write_status(&snap);
+                self.said = now;
+            }
+            self.tracker.update(snap, now);
+        }
+        let layer = crate::profiles::soh::render(&self.tracker, now, self.start.elapsed().as_secs_f32());
+        let changed = self.sent.as_ref().map(|(l, _)| l != &layer).unwrap_or(true);
+        let stale = self.sent.as_ref().map(|(_, t)| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
+        let showing = self.sent.as_ref().map(|(l, _)| !l.is_empty()).unwrap_or(false);
+        if (changed || stale) && (!layer.is_empty() || showing) {
+            self.sender.send(&layer);
+            self.sent = Some((layer, now));
+        }
+    }
+
+    /// Give the keyboard back (the game closed).
+    fn clear(&mut self) {
+        if self.sent.take().map(|(l, _)| !l.is_empty()).unwrap_or(false) {
+            self.sender.send(&[]);
+        }
+    }
+}
+
+pub fn status_path() -> std::path::PathBuf {
+    crate::store::config_dir().join("soh_status.json")
+}
+
+fn write_status(s: &crate::gsi::soh::Snapshot) {
+    use crate::json::{self, Json};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let tunic = match s.tunic {
+        crate::gsi::soh::Tunic::Kokiri => "Kokiri",
+        crate::gsi::soh::Tunic::Goron => "Goron",
+        crate::gsi::soh::Tunic::Zora => "Zora",
+    };
+    let scene = match s.scene {
+        crate::gsi::soh::SceneType::Overworld => "overworld",
+        crate::gsi::soh::SceneType::Dungeon => "dungeon",
+        crate::gsi::soh::SceneType::Boss => "boss room",
+    };
+    let j = json::obj(vec![("at", json::n(now as i64)), ("hearts", Json::Num(s.hearts as f64)),
+                           ("max_hearts", Json::Num(s.max_hearts as f64)), ("tunic", json::s(tunic)), ("scene", json::s(scene))]);
+    let _ = std::fs::write(status_path(), j.to_string());
+}
+
+/// The status file and how many seconds old it is.
+pub fn read_status() -> Option<(crate::json::Json, u64)> {
+    let j = crate::json::parse(&std::fs::read_to_string(status_path()).ok()?)?;
+    let at = j.get("at")?.int()? as u64;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Some((j, now.saturating_sub(at)))
 }
 
 /// The helper's watcher: whenever a Ship of Harkinian is running and Linux lets the helper read
@@ -518,14 +457,9 @@ fn launched_by_kludgekit(pid: i32, helper: i32) -> bool {
 
 /// Read an opened game until it closes (used by the helper's watcher).
 fn follow(mem: Mem) {
-    let sender = crate::overlay::Sender::new(SOURCE);
-    let start = Instant::now();
+    let mut painter = Painter::new();
     let mut base: Option<u64> = None;
-    let mut last: Option<State> = None;
-    let mut flash: Option<Flash> = None;
-    let mut sent: Option<(Vec<Entry>, Instant)> = None;
     let mut next_look = Instant::now();
-    let mut alive = false;
     loop {
         let now = Instant::now();
         // Look for the save data until a loaded save is found, and again every 30 s in case
@@ -546,42 +480,19 @@ fn follow(mem: Mem) {
                 _ => {}
             }
         }
-        let mut state = None;
+        let mut read: Option<[u8; SCORE_BLOCK]> = None;
         if let Some(b) = base {
             let mut buf = [0u8; SCORE_BLOCK];
             match mem.read(b, &mut buf) {
-                Ok(()) => state = parse(&buf),
+                Ok(()) if parse(&buf).is_some() => read = Some(buf),
                 Err(Error::Gone) => break,
-                Err(_) => {}
-            }
-            if state.is_none() {
-                base = None;
+                _ => base = None,
             }
         }
-        if let (Some(s), Some(prev)) = (&state, &last) {
-            if s.capacity == prev.capacity && s.health != prev.health {
-                flash = Some(Flash(if s.health < prev.health { [255, 0, 0] } else { [0, 255, 80] }, now));
-            }
-        }
-        match &state {
-            Some(s) if s.health > 0 => alive = true,
-            None => alive = false,
-            _ => {}
-        }
-        last = state.clone();
-        let fell = alive && state.as_ref().map(|s| s.health == 0).unwrap_or(false);
-        let layer = render_with(state.as_ref(), start.elapsed().as_secs_f32(), flash, now, fell);
-        let changed = sent.as_ref().map(|(l, _)| l != &layer).unwrap_or(true);
-        let stale = sent.as_ref().map(|(_, t)| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
-        if (changed || stale) && (state.is_some() || sent.as_ref().map(|(l, _)| !l.is_empty()).unwrap_or(false)) {
-            sender.send(&layer);
-            sent = Some((layer, now));
-        }
+        painter.tick(read.as_ref().map(|b| &b[..]), now);
         std::thread::sleep(Duration::from_millis(33));
     }
-    if sent.map(|(l, _)| !l.is_empty()).unwrap_or(false) {
-        sender.send(&[]); // clear what we showed
-    }
+    painter.clear();
     eprintln!("Ship of Harkinian: the game closed");
 }
 
@@ -731,10 +642,6 @@ mod tests {
         b
     }
 
-    fn colour(layer: &[Entry], id: &str) -> Option<[u8; 3]> {
-        let l = crate::protocol::key_by_id(id).unwrap().led;
-        layer.iter().rev().find(|(x, _, _)| *x == l).map(|(_, c, _)| *c)
-    }
 
     #[test]
     fn reads_a_save_block_and_rejects_junk() {
@@ -745,34 +652,6 @@ mod tests {
         assert!(parse(&[0u8; 10]).is_none());
     }
 
-    #[test]
-    fn draws_hearts_magic_and_rupees() {
-        let s = parse(&block(6 * 16 + 8, 10 * 16, 1, 24, 150)).unwrap();
-        let l = render(Some(&s), 0.0, None, Instant::now());
-        assert_eq!(colour(&l, "1"), Some(HEART));
-        assert_eq!(colour(&l, "6"), Some(HEART));
-        let half = colour(&l, "7").unwrap();
-        assert!(half != HEART && half != EMPTY_HEART); // half a heart
-        assert_eq!(colour(&l, "8"), Some(EMPTY_HEART));
-        assert_eq!(colour(&l, "0"), Some(EMPTY_HEART)); // the 10th container
-        assert_eq!(colour(&l, "Q"), None); // no 11th container: the profile shows
-        assert_eq!(colour(&l, "A"), Some(MAGIC)); // half of a 48 meter
-        assert_eq!(colour(&l, "Quote"), Some(EMPTY_MAGIC));
-        assert_eq!(colour(&l, "Z"), Some(RUPEE)); // 150 of 200
-        assert_eq!(colour(&l, "Slash"), Some(EMPTY_RUPEE));
-        // 20 hearts use both rows; a full wallet turns green; no magic hides the meter
-        let big = parse(&block(320, 320, 0, 0, 99)).unwrap();
-        let l = render(Some(&big), 0.0, None, Instant::now());
-        assert_eq!(colour(&l, "P"), Some(HEART));
-        assert_eq!(colour(&l, "Z"), Some(RUPEE_FULL));
-        assert_eq!(colour(&l, "A"), None);
-        assert_eq!(wallet_for(0), 99);
-        assert_eq!(wallet_for(201), 500);
-        // falling: everything pulses red; no save: nothing
-        let dead = parse(&block(0, 48, 0, 0, 0)).unwrap();
-        assert_eq!(render(Some(&dead), 0.0, None, Instant::now()).len(), crate::protocol::layout().len());
-        assert!(render(None, 0.0, None, Instant::now()).is_empty());
-    }
 
     #[test]
     fn finds_the_game_in_a_folder_and_checks_it_can_run() {
@@ -796,26 +675,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn tunic_time_of_day_and_falling() {
-        let mut b = block(48, 48, 0, 0, 0);
-        b[EQUIP_AT..EQUIP_AT + 2].copy_from_slice(&0x1211u16.to_le_bytes()); // Kokiri sword, Deku shield, Goron tunic, Kokiri boots
-        b[0x0C..0x0E].copy_from_slice(&0x8000u16.to_le_bytes()); // noon
-        let s = parse(&b).unwrap();
-        assert_eq!((s.tunic, s.day_time), (Some(2), 0x8000));
-        let l = render(Some(&s), 0.0, None, Instant::now());
-        assert_eq!(colour(&l, "Space"), Some([230, 40, 20]));
-        assert_eq!(colour(&l, "LCtrl"), Some([80, 170, 255])); // day
-        assert_eq!(sky_colour(0), [8, 14, 60]); // midnight
-        assert_ne!(sky_colour(0x4555), sky_colour(0)); // dawn glow
-        // nonsense equipment: no tunic shown
-        b[EQUIP_AT + 1] = 0x0F;
-        assert_eq!(parse(&b).unwrap().tunic, None);
-        // zero health is only "fell" once health was seen above zero
-        let dead = parse(&block(0, 48, 0, 0, 0)).unwrap();
-        assert!(render_with(Some(&dead), 0.0, None, Instant::now(), false).is_empty());
-        assert_eq!(render_with(Some(&dead), 0.0, None, Instant::now(), true).len(), crate::protocol::layout().len());
-    }
 
     #[test]
     fn the_live_save_outscores_lookalikes() {

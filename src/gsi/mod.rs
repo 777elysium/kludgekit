@@ -7,6 +7,8 @@
 //! without its own token. CS2 is tracked in `cs2` and drawn by `profiles::cs2`; Dota 2 here.
 
 pub mod cs2;
+pub mod soh;
+mod soh_scenes;
 
 use crate::json::Json;
 use crate::overlay::Entry;

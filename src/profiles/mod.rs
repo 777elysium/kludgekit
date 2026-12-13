@@ -1,6 +1,7 @@
 //! Game lighting drawn over the whole board from where each key is (spatial shaders).
 
 pub mod cs2;
+pub mod soh;
 
 /// Every key with its middle in 0–1 board coordinates (x left to right, y top to bottom).
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +19,22 @@ pub fn spots() -> Vec<Spot> {
     keys.iter()
         .map(|k| Spot { led: k.led, id: k.id, x: (k.x as f32 + k.w as f32 / 2.0) / w, y: (k.y as f32 + k.h as f32 / 2.0) / h })
         .collect()
+}
+
+/// Plays a made-up moment into the game layer for `secs` seconds (Settings' test buttons):
+/// `frames(scene, seconds_in)` gives each frame. Runs in its own thread.
+pub fn play_test(source: &'static str, frames: fn(&str, f32) -> Option<Vec<crate::overlay::Entry>>, scene: String, secs: f32) {
+    std::thread::spawn(move || {
+        let sender = crate::overlay::Sender::new(source);
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs_f32() < secs {
+            if let Some(f) = frames(&scene, start.elapsed().as_secs_f32()) {
+                sender.send(&f);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        sender.send(&[]);
+    });
 }
 
 pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {

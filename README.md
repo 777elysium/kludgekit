@@ -199,18 +199,32 @@ Watcher purple; modded characters white), which also tints unlit slots.
 
 ## Ship of Harkinian
 
-KludgeKit shows Link's hearts, magic and rupees from Ship of Harkinian (the native Linux port
-of Ocarina of Time), however you start the game:
+KludgeKit lights the whole board from Ship of Harkinian (the native Linux port of Ocarina of
+Time), however you start the game, in three layers:
 
-| Keys | Show |
-| --- | --- |
-| 1–0, Q–P | hearts, two rows of ten like the game: full red (pinker with double defence), part hearts dimmer, empty containers dark; they pulse at one heart |
-| A row | the magic meter in green, once you have magic |
-| Z row | rupees in gold against the smallest wallet that holds them; green when full |
-| Space | your tunic: Kokiri green, Goron red, Zora blue |
-| Rest of the bottom row | the time of day: night blue, dawn and dusk orange, day sky blue |
+1. **Tunic and surroundings:** your tunic's colour (Kokiri green, Goron red, Zora blue) at about
+   a quarter. On the overworld it's warmer and brighter by day and a deep twilight blue at night;
+   in dungeons it takes a violet undertone, in boss rooms darker still with a slow throb.
+2. **Keys:** WASD white. J, K and L are your C-left, C-down and C-right items in their icon
+   colours (cyan ocarina and Hookshot/Longshot, orange bombs, red Din's Fire, green Farore's Wind,
+   blue Nayru's Love, purple Lens of Truth…), dim when out of ammo or magic. At two hearts or less
+   the outer keys (Tab, Caps, the Shifts, Left Ctrl, Backslash, Enter) beat crimson twice, like the
+   low-health beep.
+3. **Events:** a golden fanfare with sparkles rises from Space to the number row when you get
+   something new (an item, a song or medallion, an upgrade, a heart container); the edges bleed
+   red when you're hit; an emerald-to-pink fairy wash rises when you heal; the board fades to a
+   slow crimson pulse when Link falls, until he's back.
 
-The board flashes red when you're hurt and green when you heal, and pulses red when Link falls.
+Settings → Game data → Ship of Harkinian shows what's being read (hearts, tunic, overworld,
+dungeon or boss room) and has test buttons (Toggle tunic, Low hearts, Item get, Damage, Heal,
+Death) that play each look on the keyboard for a few seconds. `kludgekit soh preview SCENE`
+prints a frame (`kokiri-day`, `goron-night`, `zora-dungeon`, `boss`, `low-hearts`, `item-get`,
+`damage`, `heal`, `death`).
+
+Everything comes from the save data, which stays put between SoH versions: hearts, magic,
+rupees, tunic, C-buttons and ammo, the time of day, and where you are (the save data's current
+entrance, looked up in a table from SoH's own source). Events are found by comparing one read
+with the next. When the game closes the board goes back to your profile.
 
 The game doesn't share this data, so KludgeKit reads it from the game's memory (read-only; it
 recognises the save data by its shape, so game updates don't need new addresses). On Bazzite and

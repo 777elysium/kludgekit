@@ -35,7 +35,7 @@ Usage:
   kludgekit report                   details of every RK keyboard, for bug reports (read-only)
   kludgekit frame-test [--color RRGGBB]  test: send ONE per-key frame (for reactive effects research)
   kludgekit spire setup              make CommunicationMod (Slay the Spire mod) start KludgeKit
-  kludgekit soh launch GAME [ARGS]    start Ship of Harkinian and show hearts, magic and rupees
+  kludgekit soh launch GAME [ARGS]    start Ship of Harkinian and light the keyboard from it
   kludgekit soh watch                read a Ship of Harkinian that's already running (needs permission)
   kludgekit soh doctor               check each step and say where reading the game stops
   kludgekit gsi setup                tell Counter-Strike 2 and Dota 2 to send their game state to KludgeKit
@@ -417,21 +417,19 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
             Some("watch") => crate::soh::run(None),
             Some("doctor") => crate::soh::doctor(),
             Some("preview") => {
-                // kludgekit soh preview HEALTH CAPACITY [MAGIC_LEVEL MAGIC RUPEES] (sixteenths of a heart)
-                let n = |i: usize, d: i64| words.get(i).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
-                let s = crate::soh::State {
-                    health: n(2, 48) as i16, capacity: n(3, 48) as i16, magic_level: n(4, 0) as i8,
-                    magic: n(5, 0) as i8, rupees: n(6, 0) as i16, child: false, double_defense: false,
-                    tunic: Some(n(7, 1) as u8).filter(|t| (1..=3).contains(t)), day_time: n(8, 0x8000) as u16,
-                };
-                let layer = crate::soh::render(Some(&s), 0.0, None, std::time::Instant::now());
-                for k in protocol::layout() {
-                    match layer.iter().rev().find(|(l, _, _)| *l == k.led) {
-                        Some((_, c, a)) => println!("{} {} {:.2}", k.id, store::color_hex(*c), a),
-                        None => println!("{} -", k.id),
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("kokiri-day");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::soh::preview(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
                     }
+                    None => fail("scenes: kokiri-day goron-night zora-dungeon boss low-hearts item-get damage heal death".into()),
                 }
-                0
             }
             Some("shortcut") if words.len() > 2 => match crate::soh::write_shortcut(&words[2..].join(" ")) {
                 Ok(p) => {
