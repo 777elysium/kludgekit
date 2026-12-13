@@ -558,21 +558,21 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
             Some("watch") => crate::re4::watch(),
             Some("doctor") => crate::re4::doctor(),
             Some("preview") => {
-                let n = |i: usize, d: i64| words.get(i).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
-                let s = crate::re4::State {
-                    hp: n(2, 1200) as i16, hp_max: n(3, 1200) as i16,
-                    ashley: (words.len() > 5).then(|| (n(4, 0) as i16, n(5, 1) as i16)), character: 0, pesetas: 0, weapon: None,
-                };
-                let layer = crate::re4::render(Some(&s), 0.0, None, std::time::Instant::now(), true);
-                for k in protocol::layout() {
-                    match layer.iter().rev().find(|(l, _, _)| *l == k.led) {
-                        Some((_, c, a)) => println!("{} {} {:.2}", k.id, store::color_hex(*c), a),
-                        None => println!("{} -", k.id),
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("village");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::re4r::preview_2005(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
                     }
+                    None => fail(format!("no scene \"{}\"; try: {}", scene, crate::profiles::re4r::SCENES_2005.join(", "))),
                 }
-                0
             }
-            _ => fail("use: kludgekit re4 watch | kludgekit re4 doctor | kludgekit re4 preview HP MAX".into()),
+            _ => fail("use: kludgekit re4 watch | kludgekit re4 doctor | kludgekit re4 preview SCENE [SECONDS]".into()),
         },
         "net-test" => {
             let st = Store::load();

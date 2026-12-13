@@ -360,24 +360,31 @@ format. `kludgekit nvforever preview SCENE [SECONDS]` prints a frame (`amber`, `
 ## Resident Evil 4 (2005)
 
 The Steam release (`bio4.exe`, running under Proton) shows on the keyboard while you play, however
-you start it. KludgeKit never launches it:
+you start it, with the same three-layer board as the remake (below):
 
-| Keys | Show |
-| --- | --- |
-| 1–0 | Leon's health in the game's colours: green above half, orange down to a quarter, red (pulsing) below |
-| Q–P | Ashley's health, while she's with you |
-| Space | Leon's health colour |
-| Esc, -, =, Backspace | who you're playing: Leon blue, Ashley orange, Ada red, HUNK grey, Krauser olive, Wesker gold |
-| R | reloading: blinks green after a reload, pulses amber when the magazine is low (a quarter or less), blinks red when it's empty; otherwise it's part of Ashley's bar |
+1. **Area mood** at about a quarter: village slate-blue, castle crimson-amber, island steel (from
+   the room's stage); merchant violet with a flame flicker at the merchant or the typewriter.
+   Cutscenes, in-game events and menus that stop the game dim the board and hide the keys.
+2. **Keys:** WASD white; **Space** Ashley's health in the game's colours (green, amber, red
+   pulsing) while she's with you; **R** blinks crimson on an empty magazine, pulses amber when a
+   quarter or less is left, and blinks green after a reload.
+3. **Events:** a health border round the unlit keys (faint green when Fine, amber on Caution, a
+   slow pulsing crimson bleed in Danger); a crimson edge flash when hit; a herb-green wash when you
+   heal; a slow crimson fade when Leon dies.
 
-The board flashes red when you're hurt and green when you heal, and pulses red when you die. On
-the title screen and in menus the keyboard shows your profile as usual. KludgeKit learns each
-weapon's full magazine from what it holds (full when you first draw it and after each reload).
+On the title screen and in the main menus the keyboard shows your profile as usual. KludgeKit
+learns each weapon's full magazine from what it holds (full when you first draw it and after
+each reload). The 2005 game has no quick-select and its knife never breaks, so 1–8 stay off and
+Space shows Ashley instead. **Settings → Game data → Resident Evil 4 (2005)** has a test button
+for each look; `kludgekit re4 preview SCENE [SECONDS]` prints a frame (`village`, `castle`,
+`island`, `merchant`, `caution`, `danger`, `low-ammo`, `empty-mag`, `reload`, `ashley`,
+`damage`, `heal`, `death`).
 
 The game data is read from the game's memory, like Ship of Harkinian above, so it needs
 **Settings → Game data → Allow KludgeKit to read games** once (Steam starts the game, not KludgeKit).
 KludgeKit finds the game's data through its code (the patterns re4_tweaks uses), not fixed
-addresses. `kludgekit re4 doctor` checks each step while the game runs;
+addresses; the area, merchant, typewriter and cutscene states come from the game's own STATUS
+flags and room number (as re4_tweaks names them). `kludgekit re4 doctor` checks each step while the game runs;
 `~/.config/kludgekit/re4.log` says what the helper is doing.
 
 Other connectors can use the same layer: send per-key colours to UDP `127.0.0.1:47663` (format
@@ -423,7 +430,7 @@ The board, in three layers:
 Settings shows the live readout (HP, ammo, knife, zone and chapter) and a test button for each
 of the 12 looks; `kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`, `castle`,
 `island`, `merchant`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`,
-`parry`, `death`). The 2005 game's support above is unchanged.
+`parry`, `death`). The 2005 game (above) uses the same board.
 
 ## Game lighting
 

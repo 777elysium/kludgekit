@@ -2407,9 +2407,36 @@ impl App {
         });
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
-            help(ui, "Leon's health on the number row in the game's colours (green, orange, red), Ashley's on the Q row while \
-                she's with you, R for reloading (amber when low, red when empty, green after a reload), your character's colour on Esc and Backspace. Start the game from Steam as usual.");
+            help(ui, "The same board as the remake, read from the running game (nothing to install; start it from Steam as \
+                usual). The area's mood (village slate-blue, castle crimson-amber, island steel; violet and flame at the \
+                merchant or typewriter), dimmed in cutscenes and menus. WASD white, Space Ashley's health in the game's \
+                green, amber or red while she's with you, R crimson on an empty magazine, amber when it's low and green after \
+                a reload. A green, amber or pulsing crimson border for Leon's Fine, Caution and Danger; a crimson flash when \
+                hit, a herb-green wash when you heal, a crimson fade when Leon dies.");
             status_line(ui, last("re4.log", "Not seen yet"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::re4r::SCENES_2005 {
+                    let (label, secs) = match scene {
+                        "village" => ("Village", 3.0),
+                        "castle" => ("Castle", 3.0),
+                        "island" => ("Island", 3.0),
+                        "merchant" => ("Merchant", 3.0),
+                        "caution" => ("Caution", 3.0),
+                        "danger" => ("Danger", 3.0),
+                        "low-ammo" => ("Low ammo", 3.0),
+                        "empty-mag" => ("Empty magazine", 3.0),
+                        "reload" => ("Reload", 1.5),
+                        "ashley" => ("Ashley in danger", 3.0),
+                        "damage" => ("Damage", 1.5),
+                        "heal" => ("Heal", 2.0),
+                        _ => ("Death", 4.0),
+                    };
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Resident Evil 4 test", kludgekit::profiles::re4r::preview_2005, scene.to_string(), secs);
+                    }
+                }
+            });
         });
 
         ui.add_space(16.0);

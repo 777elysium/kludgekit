@@ -4,8 +4,13 @@
 //!    castle, steel on the island; warm merchant violet with a flame flicker at the merchant or
 //!    the typewriter. Cutscenes and the pause menu dim the board and hide the combat keys.
 //! 2. Keys: WASD crisp white; the assigned quick-select slots on 1–8 (amber 1–4, cyan 5–8); Space
-//!    the knife, emerald-cyan as bright as it is sharp, a dim red pulse once it breaks; R strobing
-//!    crimson on an empty magazine or while reloading.
+//!    the knife, emerald-cyan as bright as it is sharp, a dim red pulse once it breaks (in the 2005
+//!    game, whose knife never breaks: Ashley's health in the game's green, amber or red while she's
+//!    with you); R strobing crimson on an empty magazine or while reloading, pulsing amber when a
+//!    quarter or less is left, and blinking green after a reload.
+//!
+//! Both games use it: `crate::re4r` (the 2023 remake, through its REFramework script) and
+//! `crate::re4` (the 2005 game).
 //! 3. Events over (x, y, t): the health border (a faint green edge when Fine, amber on Caution, a
 //!    slow pulsing crimson bleed in Danger); a sharp crimson edge flash when hit; a green-herb
 //!    wash rising when you heal; white-gold sparks from the space bar on a parry or knife hit; a
@@ -68,10 +73,22 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
     if WASD.contains(&k.id) {
         return Some([235, 235, 235]);
     }
-    if k.id == "R" && s.needs_reload() {
-        return Some(if (t * 7.0).fract() < 0.5 { CRIMSON } else { scale(CRIMSON, 0.1) });
+    if k.id == "R" {
+        if s.needs_reload() {
+            return Some(if (t * 7.0).fract() < 0.5 { CRIMSON } else { scale(CRIMSON, 0.1) });
+        }
+        if s.low_ammo() {
+            return Some(scale(AMBER, 0.3 + 0.7 * (0.5 + 0.5 * (t * 5.0).sin())));
+        }
     }
     if k.id == "Space" {
+        if let (None, Some((hp, max))) = (s.knife, s.ashley) {
+            return Some(match Health::of(hp, max) {
+                Health::Fine => [40, 200, 70],
+                Health::Caution => AMBER,
+                Health::Danger => scale(CRIMSON, 0.4 + 0.6 * (0.5 + 0.5 * (t * 4.0).sin())),
+            });
+        }
         let pct = s.knife? as f32 / 100.0;
         if pct <= 0.0 {
             return Some(scale([160, 0, 10], 0.3 + 0.2 * (0.5 + 0.5 * (t * 2.0).sin())));
@@ -101,8 +118,14 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
     let hit = tr.since(Event::Damage, now, 0.35);
     let heal = tr.since(Event::Heal, now, 1.2);
     let parry = tr.since(Event::ParryOrMelee, now, 0.5);
+    let reloaded = tr.since(Event::Reloaded, now, 0.6);
     spots().iter().map(|k| {
-        let lit = if dead.is_none() { key_state(s, k, t) } else { None };
+        let mut lit = if dead.is_none() { key_state(s, k, t) } else { None };
+        if let (Some(age), "R", None) = (reloaded, k.id, dead) {
+            if !s.paused && !s.merchant {
+                lit = Some(scale([0, 255, 80], 1.0 - age / 0.6 * 0.6));
+            }
+        }
         let mut c = match dead {
             Some(since) => {
                 let pulse = 0.5 + 0.5 * (t * 1.1 + k.y * 2.0).sin();
@@ -138,6 +161,49 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 /// The preview gallery and Settings test buttons.
 pub const SCENES: [&str; 12] = ["village", "castle", "island", "merchant", "caution", "danger", "empty-mag",
                                 "knife-broken", "damage", "heal", "parry", "death"];
+
+/// The 2005 game's looks (no quick-select, a knife that never breaks, Ashley on Space).
+pub const SCENES_2005: [&str; 13] = ["village", "castle", "island", "merchant", "caution", "danger", "low-ammo",
+                                     "empty-mag", "reload", "ashley", "damage", "heal", "death"];
+
+/// Previews for the 2005 game: the same looks without the remake's extras.
+pub fn preview_2005(scene: &str, at: f32) -> Option<Vec<Entry>> {
+    use crate::gsi::re4r::sample;
+    use crate::json::{n, s, Json};
+    let classic = |c: &[(&str, Json)]| {
+        let mut v: Vec<(&str, Json)> = vec![("quick_slots", Json::Null), ("knife_durability_pct", Json::Null), ("knife_uses", Json::Null)];
+        v.extend_from_slice(c);
+        let mut snap = sample(&v);
+        if scene == "ashley" {
+            snap.ashley = Some((150, 600));
+        }
+        snap
+    };
+    let hold = |c: &[(&str, Json)]| (classic(c), classic(c));
+    let (before, after) = match scene {
+        "village" | "ashley" => hold(&[]),
+        "castle" => hold(&[("chapter_zone", s("Castle"))]),
+        "island" => hold(&[("chapter_zone", s("Island"))]),
+        "merchant" => hold(&[("in_merchant_or_typewriter", Json::Bool(true))]),
+        "caution" => hold(&[("current_hp", n(500)), ("health_state", s("Caution"))]),
+        "danger" => hold(&[("current_hp", n(200)), ("health_state", s("Danger"))]),
+        "low-ammo" => hold(&[("weapon_ammo", n(2))]),
+        "empty-mag" => hold(&[("weapon_ammo", n(0))]),
+        "reload" => (classic(&[("weapon_ammo", n(0))]), classic(&[])),
+        "damage" => (classic(&[]), classic(&[("current_hp", n(820))])),
+        "heal" => (classic(&[("current_hp", n(500)), ("health_state", s("Caution"))]), classic(&[])),
+        "death" => (classic(&[("current_hp", n(100)), ("health_state", s("Danger"))]),
+                    classic(&[("current_hp", n(0)), ("health_state", s("Danger"))])),
+        _ => return None,
+    };
+    let start = Instant::now();
+    let now = start + std::time::Duration::from_secs_f32(at);
+    let mut tr = Tracker::default();
+    tr.update(before, start);
+    tr.update(after, start);
+    tr.touch(now);
+    Some(render(&tr, now, at))
+}
 
 pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     use crate::gsi::re4r::sample;
@@ -211,6 +277,20 @@ mod tests {
         assert!(broken[0] > broken[1] + 20, "broken knife red {:?}", broken);
         let r = (0..12).map(|i| at(&preview("empty-mag", i as f32 * 0.03).unwrap(), "R")).collect::<Vec<_>>();
         assert!(r.contains(&CRIMSON) && r.iter().any(|c| *c != CRIMSON), "R strobes");
+    }
+
+    #[test]
+    fn the_2005_looks() {
+        for scene in SCENES_2005 {
+            assert_eq!(preview_2005(scene, 0.3).unwrap().len(), spots().len(), "{}", scene);
+        }
+        let l = preview_2005("village", 0.0).unwrap();
+        assert_ne!(at(&l, "1"), AMBER, "no quick-select in 2005");
+        let ash = at(&preview_2005("ashley", 0.0).unwrap(), "Space");
+        assert!(ash[0] > ash[1] + 30, "Ashley at a quarter: red {:?}", ash);
+        assert_eq!(at(&preview_2005("reload", 0.0).unwrap(), "R"), [0, 255, 80]);
+        let low = (0..10).map(|i| at(&preview_2005("low-ammo", i as f32 * 0.1).unwrap(), "R")[0]).max().unwrap();
+        assert!(low > 200, "low ammo pulses amber");
     }
 
     #[test]

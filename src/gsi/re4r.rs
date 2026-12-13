@@ -86,6 +86,10 @@ pub struct Snapshot {
     /// every knife slash, parry or stealth kill counts one
     pub knife_uses: Option<i64>,
     pub quick_slots: Option<[bool; 8]>,
+    /// the weapon in hand (to tell a reload from a weapon change)
+    pub weapon_id: Option<i64>,
+    /// Ashley's health while she's with you (the 2005 game)
+    pub ashley: Option<(i64, i64)>,
     pub merchant: bool,
     pub paused: bool,
     pub zone: Zone,
@@ -115,6 +119,8 @@ impl Snapshot {
             knife: int(j, "knife_durability_pct").map(|p| p.clamp(0, 100)),
             knife_uses: int(j, "knife_uses"),
             quick_slots: None,
+            weapon_id: int(j, "weapon_id"),
+            ashley: None,
             merchant: flag(j, "in_merchant_or_typewriter"),
             paused: flag(j, "in_cutscene_or_pause"),
             zone: Zone::from(j.get("chapter_zone").and_then(|v| v.str()).unwrap_or("")),
@@ -139,6 +145,11 @@ impl Snapshot {
     pub fn needs_reload(&self) -> bool {
         self.reloading || self.ammo == Some(0)
     }
+
+    /// A quarter of the magazine or less left (and some).
+    pub fn low_ammo(&self) -> bool {
+        matches!((self.ammo, self.max_ammo), (Some(a), Some(m)) if m >= 2 && a > 0 && a * 4 <= m.max(4))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +157,8 @@ pub enum Event {
     Damage,
     Heal,
     ParryOrMelee,
+    /// more rounds in the same weapon
+    Reloaded,
     Death,
 }
 
@@ -167,6 +180,9 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
     }
     if matches!((prev.knife_uses, cur.knife_uses), (Some(a), Some(b)) if b > a) {
         out.push(Event::ParryOrMelee);
+    }
+    if prev.weapon_id.is_some() && prev.weapon_id == cur.weapon_id && matches!((prev.ammo, cur.ammo), (Some(a), Some(b)) if b > a) {
+        out.push(Event::Reloaded);
     }
     out
 }
@@ -304,6 +320,9 @@ mod tests {
         assert_eq!(events(&a, &sample(&[("knife_uses", n(13))])), vec![Event::ParryOrMelee]);
         assert_eq!(events(&a, &sample(&[("current_hp", n(0))])), vec![Event::Death]);
         assert_eq!(events(&a, &sample(&[("chapter_zone", s("Castle"))])), vec![]);
+        assert_eq!(events(&sample(&[("weapon_ammo", n(0))]), &a), vec![Event::Reloaded]);
+        assert_eq!(events(&sample(&[("weapon_ammo", n(0))]), &sample(&[("weapon_id", n(4100))])), vec![], "a weapon change");
+        assert!(sample(&[("weapon_ammo", n(2))]).low_ammo() && !a.low_ammo());
         // menus and loading (no player) make no events
         assert_eq!(events(&sample(&[("in_game", Json::Bool(false))]), &sample(&[("current_hp", n(10))])), vec![]);
         let t0 = Instant::now();

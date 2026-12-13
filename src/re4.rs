@@ -1,5 +1,8 @@
-//! Resident Evil 4 (2005, the Steam release, bio4.exe under Proton): Leon's and Ashley's health on
-//! the keyboard, read from the running game's memory. Nothing is written to the game.
+//! Resident Evil 4 (2005, the Steam release, bio4.exe under Proton), read from the running game's
+//! memory (it's on the allowlist of games without anti-cheat). Nothing is written to the game.
+//! The board is the remake's (`profiles::re4r`): this turns what it reads into the same
+//! `gsi::re4r::Snapshot` — health, the weapon's magazine, Ashley, the area's stage (village,
+//! castle, island), the merchant and typewriter, and cutscenes and menus.
 //!
 //! The game keeps its state in one big struct (GLOBAL_WK, "pG"). Its address is in a pointer that
 //! the game's own code loads, so we find that code by its bytes (the same patterns re4_tweaks uses,
@@ -8,7 +11,6 @@
 
 use crate::overlay::Entry;
 use crate::procmem::{self, Error, Mem, Region};
-use crate::spire::{add_flash, Flash};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -27,9 +29,12 @@ const AS_CODE: &str = "A8 02 74 16 8B 15";
 /// rounds loaded × 8 at +8).
 const ITEMS_CODE: &str = "80 B9 C0 4F 00 00 10 0F 84 ?? ?? ?? ?? B9";
 
-/// Where the read starts inside GLOBAL_WK, and how much.
+/// Where the read starts inside GLOBAL_WK, and how much: the player block (0x4FA0–0x4FCF) and the
+/// STATUS flags (0x501C–0x502B).
 const READ_AT: u64 = 0x4FA0;
 const READ_LEN: usize = 0x30;
+const FLAGS_AT: usize = 0x7C;
+const READ_FULL: usize = 0x8C;
 
 pub fn pattern(s: &str) -> Vec<Option<u8>> {
     s.split_whitespace().map(|b| u8::from_str_radix(b, 16).ok()).collect()
@@ -166,10 +171,59 @@ pub struct State {
     pub pesetas: i32,
     /// The equipped weapon: item id and rounds in it.
     pub weapon: Option<(u16, u16)>,
+    /// curRoomId's stage: 1 village, 2 castle, 3 island (0 menus; 4+ other modes' maps)
+    pub stage: u8,
+    /// GLOBAL_WK's STATUS flags (re4_tweaks' Flags_STATUS), when read
+    pub flags: [u32; 4],
 }
 
-/// GLOBAL_WK bytes from READ_AT: pesetas +0x08, player health +0x14/+0x16, Ashley's +0x18/+0x1A,
-/// character +0x28.
+/// STATUS flag numbers (re4_tweaks' Flags_STATUS): bit 31 of word 0 is flag 0.
+pub mod sta {
+    pub const MOVIE_ON: u32 = 3;
+    pub const MOVIE2_ON: u32 = 5;
+    pub const EVENT: u32 = 19;
+    pub const SUSPEND: u32 = 35;
+    pub const INTO_SHOP: u32 = 77;
+    pub const TYPEWRITER: u32 = 116;
+}
+
+impl State {
+    pub fn flag(&self, n: u32) -> bool {
+        self.flags.get((n / 32) as usize).map(|w| w & (0x8000_0000 >> (n & 31)) != 0).unwrap_or(false)
+    }
+
+    /// As the remake's snapshot, for the shared lighting.
+    pub fn snapshot(&self, mag: Option<&Mag>) -> crate::gsi::re4r::Snapshot {
+        use crate::gsi::re4r::{Health, Snapshot, Zone};
+        let gun = mag.filter(|m| m.full >= 2);
+        Snapshot {
+            in_game: true,
+            hp: self.hp as i64,
+            max_hp: self.hp_max as i64,
+            health: Health::of(self.hp as i64, self.hp_max as i64),
+            ammo: gun.map(|m| m.loaded as i64),
+            max_ammo: gun.map(|m| m.full as i64),
+            reloading: false,
+            knife: None,
+            knife_uses: None,
+            quick_slots: None,
+            weapon_id: self.weapon.map(|(id, _)| id as i64),
+            ashley: self.ashley.map(|(a, b)| (a as i64, b as i64)),
+            merchant: self.flag(sta::INTO_SHOP) || self.flag(sta::TYPEWRITER),
+            paused: [sta::MOVIE_ON, sta::MOVIE2_ON, sta::EVENT, sta::SUSPEND].iter().any(|f| self.flag(*f)),
+            zone: match self.stage {
+                1 => Zone::Village,
+                2 => Zone::Castle,
+                3 => Zone::Island,
+                _ => Zone::Unknown,
+            },
+            chapter: None,
+        }
+    }
+}
+
+/// GLOBAL_WK bytes from READ_AT: pesetas +0x08, room +0x0C, player health +0x14/+0x16, Ashley's
+/// +0x18/+0x1A, character +0x28, and (in a longer read) the STATUS flags +0x7C.
 pub fn parse(b: &[u8], ashley_here: bool) -> Option<State> {
     if b.len() < READ_LEN {
         return None;
@@ -184,7 +238,15 @@ pub fn parse(b: &[u8], ashley_here: bool) -> Option<State> {
     }
     let ashley = (ashley_here && (1..=20000).contains(&sub_max) && (0..=sub_max).contains(&sub) && matches!(character, 0 | 6))
         .then_some((sub, sub_max));
-    Some(State { hp, hp_max, ashley, character, pesetas, weapon: None })
+    let stage = b[0x0D]; // curRoomId's high byte
+    let mut flags = [0u32; 4];
+    if b.len() >= READ_FULL {
+        for (i, f) in flags.iter_mut().enumerate() {
+            let o = FLAGS_AT + i * 4;
+            *f = u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        }
+    }
+    Some(State { hp, hp_max, ashley, character, pesetas, weapon: None, stage, flags })
 }
 
 /// An object pointer that points at a live object (its first word is a vtable address).
@@ -206,7 +268,7 @@ pub fn read(mem: &Mem, p: &Pointers) -> Result<Option<State>, Error> {
     if g < 0x10000 {
         return Ok(None);
     }
-    let mut b = [0u8; READ_LEN];
+    let mut b = [0u8; READ_FULL];
     if mem.read(g + READ_AT, &mut b).is_err() {
         return Ok(None);
     }
@@ -276,99 +338,6 @@ impl Magazines {
     }
 }
 
-const FINE: [u8; 3] = [0, 220, 60];
-const CAUTION: [u8; 3] = [255, 150, 0];
-const DANGER: [u8; 3] = [230, 0, 0];
-
-/// The game's health colours: green above half, orange down to a quarter, red below.
-pub fn condition(hp: i16, max: i16) -> [u8; 3] {
-    let f = hp as f32 / max.max(1) as f32;
-    if f > 0.5 { FINE } else if f > 0.25 { CAUTION } else { DANGER }
-}
-
-pub fn character_colour(c: u8) -> [u8; 3] {
-    match c {
-        1 => [255, 120, 20],  // Ashley
-        2 => [220, 0, 50],    // Ada
-        3 => [110, 130, 110], // HUNK
-        4 => [150, 130, 40],  // Krauser
-        5 => [255, 200, 40],  // Wesker
-        _ => [60, 120, 255],  // Leon
-    }
-}
-
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    let t = t.clamp(0.0, 1.0);
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
-}
-
-fn dim(c: [u8; 3]) -> [u8; 3] {
-    mix([0, 0, 0], c, 0.15)
-}
-
-/// `fell`: health went from above zero to zero while watched.
-pub fn render(s: Option<&State>, t: f32, flash: Option<Flash>, now: Instant, fell: bool) -> Vec<Entry> {
-    render_with(s, None, t, flash, now, fell)
-}
-
-/// R is the reload key: green blink after a reload, amber pulse when the magazine is low, red
-/// blink when it's empty. Otherwise R shows what it would (Ashley's bar, or nothing).
-pub fn render_with(s: Option<&State>, mag: Option<&Mag>, t: f32, flash: Option<Flash>, now: Instant, fell: bool) -> Vec<Entry> {
-    let Some(s) = s else { return Vec::new() };
-    if s.hp == 0 && !fell {
-        return Vec::new();
-    }
-    let mut out: Vec<Entry> = Vec::new();
-    let mut put = |id: &str, c: [u8; 3], a: f32| {
-        if let Some(k) = crate::protocol::key_by_id(id) {
-            out.push((k.led, c, a));
-        }
-    };
-    let pulse = |speed: f32| 0.5 + 0.5 * (t * speed).sin();
-    if s.hp == 0 {
-        for k in crate::protocol::layout() {
-            put(k.id, [200, 0, 0], 0.3 + 0.5 * pulse(2.0)); // YOU ARE DEAD
-        }
-        return out;
-    }
-    let mut bar = |ids: &[&str], hp: i16, max: i16| {
-        let c = condition(hp, max);
-        let danger = c == DANGER;
-        let lit = (hp as f32 / max as f32).clamp(0.0, 1.0) * ids.len() as f32;
-        for (i, id) in ids.iter().enumerate() {
-            let fill = (lit - i as f32).clamp(0.0, 1.0);
-            let mut k = mix(dim(c), c, fill);
-            if danger && fill > 0.0 {
-                k = mix(dim(c), k, 0.3 + 0.7 * pulse(6.0));
-            }
-            put(id, k, 1.0);
-        }
-        c
-    };
-    let c = bar(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], s.hp, s.hp_max);
-    if let Some((hp, max)) = s.ashley {
-        bar(&["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"], hp, max);
-    }
-    put("Space", c, 0.95);
-    if let Some(m) = mag {
-        let since = m.reloaded.map(|r| now.saturating_duration_since(r).as_secs_f32()).unwrap_or(f32::MAX);
-        if since < 0.6 {
-            put("R", [0, 255, 80], 1.0 - since / 0.6 * 0.6);
-        } else if m.empty() {
-            put("R", if (t * 3.0).fract() < 0.5 { [255, 0, 0] } else { [40, 0, 0] }, 1.0);
-        } else if m.low() {
-            put("R", mix([60, 30, 0], [255, 150, 0], pulse(5.0)), 1.0);
-        }
-    }
-    let who = character_colour(s.character);
-    for id in ["Esc", "Minus", "Equal", "Backspace"] {
-        put(id, who, 0.95);
-    }
-    add_flash(&mut out, flash, now);
-    out
-}
-
 fn status(msg: &str) {
     eprintln!("kludgekit re4: {}", msg);
     let path = crate::store::config_dir().join("re4.log");
@@ -424,16 +393,16 @@ pub fn watch() -> i32 {
 }
 
 fn follow(mem: Mem) {
+    use crate::gsi::re4r::Tracker;
     let sender = crate::overlay::Sender::new(SOURCE);
     let start = Instant::now();
     let mut ptrs: Option<Pointers> = None;
     let mut next_look = Instant::now();
     let mut said_missing = false;
-    let mut last: Option<State> = None;
     let mut mags = Magazines::default();
-    let mut flash: Option<Flash> = None;
+    let mut tracker = Tracker::default();
+    let mut fed: Option<crate::gsi::re4r::Snapshot> = None;
     let mut sent: Option<(Vec<Entry>, Instant)> = None;
-    let mut alive = false;
     loop {
         let now = Instant::now();
         if ptrs.is_none() && now >= next_look {
@@ -461,20 +430,22 @@ fn follow(mem: Mem) {
                 Err(_) => {}
             }
         }
-        if let (Some(s), Some(prev)) = (&state, &last) {
-            if s.hp_max == prev.hp_max && s.hp != prev.hp {
-                flash = Some(Flash(if s.hp < prev.hp { [255, 0, 0] } else { [0, 255, 80] }, now));
+        let mag = mags.update(state.as_ref().and_then(|s| s.weapon), now);
+        match state.as_ref().map(|s| s.snapshot(mag.as_ref())) {
+            // outside play (title, menus, loading) the board goes back to the profile
+            None => {
+                tracker = Tracker::default();
+                fed = None;
+            }
+            Some(snap) => {
+                if fed.as_ref() != Some(&snap) {
+                    tracker.update(snap.clone(), now);
+                    fed = Some(snap);
+                }
+                tracker.touch(now);
             }
         }
-        match &state {
-            Some(s) if s.hp > 0 => alive = true,
-            None => alive = false,
-            _ => {}
-        }
-        let fell = alive && state.as_ref().map(|s| s.hp == 0).unwrap_or(false);
-        last = state.clone();
-        let mag = mags.update(state.as_ref().and_then(|s| s.weapon), now);
-        let layer = render_with(state.as_ref(), mag.as_ref(), start.elapsed().as_secs_f32(), flash, now, fell);
+        let layer = crate::profiles::re4r::render(&tracker, now, start.elapsed().as_secs_f32());
         let changed = sent.as_ref().map(|(l, _)| l != &layer).unwrap_or(true);
         let stale = sent.as_ref().map(|(_, t)| t.elapsed() > Duration::from_millis(500)).unwrap_or(true);
         if (changed || stale) && (!layer.is_empty() || sent.as_ref().map(|(l, _)| !l.is_empty()).unwrap_or(false)) {
@@ -585,33 +556,17 @@ mod tests {
     }
 
     #[test]
-    fn reload_key() {
+    fn magazines() {
         let t0 = Instant::now();
         let mut m = Magazines::default();
         let full = m.update(Some((35, 10)), t0).unwrap(); // a handgun, full
-        assert!(!full.low() && !full.empty() && full.reloaded.is_none());
-        let low = m.update(Some((35, 2)), t0).unwrap();
-        assert!(low.low());
-        let empty = m.update(Some((35, 0)), t0).unwrap();
-        assert!(empty.empty() && !empty.low());
-        let t1 = t0 + Duration::from_secs(1);
-        let back = m.update(Some((35, 10)), t1).unwrap();
-        assert_eq!(back.reloaded, Some(t1));
-        // switching weapons isn't a reload; one-shot weapons never warn
-        assert_eq!(m.update(Some((44, 6)), t1).unwrap().reloaded, None);
-        assert!(!m.update(Some((23, 1)), t1).unwrap().low());
-        assert!(!m.update(Some((23, 0)), t1).unwrap().empty());
-        assert_eq!(m.update(None, t1), None);
-        // R shows it, over Ashley's bar
-        let s = parse(&block(1200, 1200, 800, 800, 0), true).unwrap();
-        let r = crate::protocol::key_by_id("R").unwrap().led;
-        let at = |l: &Vec<Entry>| l.iter().rev().find(|e| e.0 == r).map(|e| e.1);
-        let plain = render_with(Some(&s), Some(&full), 0.0, None, t1, false);
-        assert_eq!(at(&plain), Some(FINE));
-        let warn = render_with(Some(&s), Some(&empty), 0.0, None, t1, false);
-        assert_eq!(at(&warn), Some([255, 0, 0]));
-        let reload = render_with(Some(&s), Some(&back), 0.0, None, t1, false);
-        assert_eq!(at(&reload), Some([0, 255, 80]));
+        assert!(!full.low() && !full.empty());
+        assert!(m.update(Some((35, 2)), t0).unwrap().low());
+        assert!(m.update(Some((35, 0)), t0).unwrap().empty());
+        // one-shot weapons never warn
+        assert!(!m.update(Some((23, 1)), t0).unwrap().low());
+        assert!(!m.update(Some((23, 0)), t0).unwrap().empty());
+        assert_eq!(m.update(None, t0), None);
     }
 
     #[test]
@@ -650,22 +605,30 @@ mod tests {
     }
 
     #[test]
-    fn health_colours_and_keys() {
-        assert_eq!(condition(1200, 1200), FINE);
-        assert_eq!(condition(500, 1200), CAUTION);
-        assert_eq!(condition(250, 1200), DANGER);
-        let now = Instant::now();
-        let s = parse(&block(700, 1200, 800, 800, 6), true).unwrap();
-        let l = render(Some(&s), 0.0, None, now, false);
-        let at = |id: &str| l.iter().rev().find(|e| Some(e.0) == crate::protocol::key_by_id(id).map(|k| k.led)).map(|e| e.1);
-        assert_eq!(at("1"), Some(FINE));
-        assert_eq!(at("0"), Some(dim(FINE))); // the bar is under 60% lit
-        assert_eq!(at("P"), Some(FINE)); // Ashley full
-        assert_eq!(at("Esc"), Some(character_colour(0)));
-        // zero health only counts once it was seen dropping
-        let dead = parse(&block(0, 1200, 0, 800, 0), true).unwrap();
-        assert!(render(Some(&dead), 0.0, None, now, false).is_empty());
-        assert_eq!(render(Some(&dead), 0.0, None, now, true).len(), crate::protocol::layout().len());
+    fn as_the_remakes_snapshot() {
+        use crate::gsi::re4r::{Health, Zone};
+        let mut b = block(250, 1200, 800, 800, 0).to_vec();
+        b.resize(READ_FULL, 0);
+        b[0x0C] = 0x26; // r226: the castle
+        b[0x0D] = 0x02;
+        let s = parse(&b, true).unwrap();
+        let mut m = Magazines::default();
+        let t0 = Instant::now();
+        m.update(Some((35, 10)), t0);
+        let mag = m.update(Some((35, 0)), t0);
+        let snap = s.snapshot(mag.as_ref());
+        assert_eq!((snap.hp, snap.max_hp, snap.health, snap.zone), (250, 1200, Health::Danger, Zone::Castle));
+        assert_eq!((snap.ammo, snap.max_ammo, snap.ashley, snap.merchant, snap.paused), (Some(0), Some(10), Some((800, 800)), false, false));
+        assert!(snap.needs_reload());
+        // the shop flag (77: word 2, bit 31 - 13) and a cutscene (19: word 0)
+        b[FLAGS_AT + 8..FLAGS_AT + 12].copy_from_slice(&(0x8000_0000u32 >> 13).to_le_bytes());
+        b[FLAGS_AT..FLAGS_AT + 4].copy_from_slice(&(0x8000_0000u32 >> 19).to_le_bytes());
+        let s = parse(&b, true).unwrap();
+        assert!(s.flag(sta::INTO_SHOP) && s.flag(sta::EVENT) && !s.flag(sta::TYPEWRITER));
+        let snap = s.snapshot(None);
+        assert!(snap.merchant && snap.paused && snap.ammo.is_none());
+        // the shorter read still parses (no flags)
+        assert_eq!(parse(&block(600, 1200, 0, 0, 0), false).unwrap().flags, [0; 4]);
     }
 
     #[test]

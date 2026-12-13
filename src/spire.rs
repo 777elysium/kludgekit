@@ -22,34 +22,12 @@
 //! Nothing here sends commands to the game except "state" (asking for the state again) when it
 //! hasn't heard anything for a while, so it never plays for you.
 
-use crate::profiles::mix;
 use crate::overlay::Entry;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const SOURCE: &str = "Slay the Spire";
-
-#[derive(Clone, Copy, Debug)]
-pub struct Flash(pub [u8; 3], pub Instant);
-
-const FLASH: Duration = Duration::from_millis(450);
-
-/// A whole-board flash over a layer, fading out over FLASH.
-pub fn add_flash(out: &mut Vec<Entry>, flash: Option<Flash>, now: Instant) {
-    if let Some(Flash(c, at)) = flash {
-        let age = now.saturating_duration_since(at).as_secs_f32() / FLASH.as_secs_f32();
-        if age < 1.0 {
-            let a = 0.8 * (1.0 - age);
-            for k in crate::protocol::layout() {
-                let under = out.iter().rev().find(|(l, _, _)| *l == k.led).copied();
-                let (base, ba) = under.map(|(_, c, a)| (c, a)).unwrap_or((c, 0.0));
-                // blend the flash over whatever this key shows
-                out.push((k.led, mix(base, c, a / (ba.max(a)).max(0.01)), ba.max(a)));
-            }
-        }
-    }
-}
 
 /// Where CommunicationMod reads its settings (and the Steam Flatpak's copy, if that's used).
 pub fn config_paths() -> Vec<std::path::PathBuf> {
