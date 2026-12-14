@@ -215,6 +215,11 @@ impl Snapshot {
     }
 
     /// A gun with nothing loaded, or reloading.
+    /// A quarter of the magazine or less left (and some): R pulses.
+    pub fn low_ammo(&self) -> bool {
+        !self.melee && matches!((self.clip, self.max_clip), (Some(c), Some(m)) if m >= 2 && c > 0 && c * 4 <= m)
+    }
+
     pub fn needs_reload(&self) -> bool {
         !self.melee && (self.reloading || self.clip == Some(0))
     }
@@ -354,6 +359,9 @@ mod tests {
         assert!(sample(&[("weapon_clip", n(0))]).needs_reload());
         assert!(sample(&[("is_reloading", Json::Bool(true))]).needs_reload());
         assert!(!sample(&[("weapon_clip", n(0)), ("is_melee_or_unarmed", Json::Bool(true))]).needs_reload());
+        assert!(sample(&[("weapon_clip", n(3))]).low_ammo(), "3 of 13");
+        assert!(!sample(&[("weapon_clip", n(4))]).low_ammo(), "4 of 13");
+        assert!(!sample(&[("weapon_clip", n(0))]).low_ammo(), "empty is the strobe, not the pulse");
         assert!(sample(&[]).vats_ready());
         assert!(!sample(&[("ap", n(20))]).vats_ready());
         assert!(!sample(&[("hostiles", n(0))]).vats_ready(), "nothing to target");

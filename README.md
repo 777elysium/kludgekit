@@ -351,7 +351,8 @@ pulses; without them it goes by AP alone. NVForever's earlier `"game": "nvforeve
    a white-gold flash from the middle on a critical or a kill; a slow crimson fade when you die.
 
 The log also gives the magazine (R strobes when it's empty or a shotgun is loading round by
-round), sneaking and how hidden you are, and whether there's anything to target: V only pulses
+round, and pulses amber with a quarter of the magazine or less left; the magazine's size is
+learnt from the most rounds seen in each weapon, or a reload), sneaking and how hidden you are, and whether there's anything to target: V only pulses
 with half your AP or more **and** a hostile on the compass or an enemy under the crosshair. The
 board lights as soon as a save is loaded or a new game starts. The level-up sweep plays when the
 game earns you a level (with its level-up sound), and the white flash on each of your kills and

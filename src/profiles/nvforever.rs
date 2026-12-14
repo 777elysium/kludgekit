@@ -7,7 +7,7 @@
 //! 2. Keys: WASD crisp white over the HUD colour, Tab glowing Pip-Boy, the assigned hotkeys 1–8.
 //!    V pulses when you have half your AP or more; in V.A.T.S. it and the targeting cluster in
 //!    the middle of the board flood phosphor green. R strobes amber-red when your gun is empty or
-//!    reloading.
+//!    reloading, and pulses amber with a quarter of the magazine or less left.
 //! 3. Events over (x, y, t): a crimson bleed from the edges when hit and a slow heartbeat on them
 //!    under a quarter HP; above 400 rads, toxic lime speckles drifting over the upper-right keys;
 //!    an emerald-amber wash rising from the space bar when you heal; a Vault-Tec gold-and-blue
@@ -83,6 +83,10 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
     }
     if k.id == "R" && s.needs_reload() {
         return Some(if (t * 6.0).fract() < 0.5 { RELOAD } else { scale(RELOAD, 0.12) });
+    }
+    if k.id == "R" && s.low_ammo() {
+        // a quarter of the magazine or less: a slow amber pulse
+        return Some(scale([255, 150, 0], 0.25 + 0.75 * (0.5 + 0.5 * (t * 4.0).sin())));
     }
     if k.id == "V" && s.vats_ready() {
         return Some(scale(mix(hud, GREEN, 0.5), 0.45 + 0.55 * (0.5 + 0.5 * (t * 3.0).sin())));

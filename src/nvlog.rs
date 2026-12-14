@@ -103,6 +103,8 @@ pub fn apply(s: &mut Snapshot, line: &str) -> bool {
             Some(loaded) => {
                 s.clip = Some(loaded);
                 s.melee = false;
+                // the magazine's size: the most seen in it (a reload's "magazine N" says it exactly)
+                s.max_clip = Some(s.max_clip.map_or(loaded, |m| m.max(loaded)));
                 if loaded > 0 && s.reloading && s.max_clip.map(|m| loaded >= m).unwrap_or(false) {
                     s.reloading = false;
                 }
@@ -114,6 +116,12 @@ pub fn apply(s: &mut Snapshot, line: &str) -> bool {
                 s.reloading = false;
             }
         }
+        return true;
+    }
+    if line.contains("hud: ammo label ") {
+        // another weapon (or ammo): its magazine size is learnt again, from what it holds now
+        // (the HUD logs the new count just before the new label)
+        s.max_clip = s.clip.filter(|_| !s.melee);
         return true;
     }
     if line.contains("combat: reloading") {
@@ -356,8 +364,12 @@ mod tests {
         assert!(!apply(&mut w, "2026  INFO nvforever::handoff: load: handing over to a new run with --menu"));
         // the magazine
         let mut g = fresh();
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 8/24"));
         assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 2/24"));
-        assert_eq!((g.clip, g.melee, g.needs_reload()), (Some(2), false, false));
+        assert_eq!((g.clip, g.max_clip, g.melee, g.needs_reload(), g.low_ammo()), (Some(2), Some(8), false, false, true));
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 12/40"));
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo label 10mm"));
+        assert_eq!(g.max_clip, Some(12), "another weapon: learnt again from what it holds");
         assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 0/24"));
         assert!(g.needs_reload());
         assert!(apply(&mut g, "2026  INFO nvf_play::combat: combat: reloaded 8, magazine 8"));
