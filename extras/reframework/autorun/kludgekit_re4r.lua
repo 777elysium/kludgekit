@@ -440,20 +440,35 @@ local function who_is_playing()
     if now - who_cache.at < 1.0 then return who_cache.name end
     who_cache.at = now
     local table_ = field(singleton("chainsaw.InventoryManager"), "_ControllerTable")
-    local entries = field(table_, "_entries") or field(table_, "entries")
-    local ok, items = pcall(function() return entries:get_elements() end)
-    if not ok or type(items) ~= "table" then return who_cache.name end
-    for _, entry in ipairs(items) do
-        local key = field(entry, "key") or field(entry, "_key")
-        local value = field(entry, "value") or field(entry, "_value")
+    -- each (key, value) pair: through the dictionary's own enumerator (its _entries field isn't
+    -- there in every build), else the _entries array
+    local pairs_found = {}
+    local it = call(table_, "GetEnumerator")
+    for _ = 1, 64 do
+        if not (it and call(it, "MoveNext")) then break end
+        local cur = call(it, "get_Current")
+        local key = call(cur, "get_Key") or field(cur, "key") or field(cur, "_key")
+        local value = call(cur, "get_Value") or field(cur, "value") or field(cur, "_value")
+        pairs_found[#pairs_found + 1] = { key, value }
+    end
+    if #pairs_found == 0 then
+        local entries = field(table_, "_entries") or field(table_, "entries")
+        local ok, items = pcall(function() return entries:get_elements() end)
+        for _, entry in ipairs(ok and type(items) == "table" and items or {}) do
+            pairs_found[#pairs_found + 1] = { field(entry, "key") or field(entry, "_key"), field(entry, "value") or field(entry, "_value") }
+        end
+    end
+    for _, kv in ipairs(pairs_found) do
+        local key, value = kv[1], kv[2]
         local okt, name = pcall(function() return value:get_type_definition():get_full_name() end)
         if key and okt and name == "chainsaw.KeyItemInventoryController" then
             local index = tonumber(field(key, "_Index"))
             who_cache.name = WHO[index] or (index and tostring(index)) or who_cache.name
-            state.found.character = "_ControllerTable"
+            state.found.character = "_ControllerTable (" .. tostring(index) .. ")"
             return who_cache.name
         end
     end
+    state.found.character = #pairs_found > 0 and ("no key-item controller in " .. #pairs_found .. " entries") or false
     return who_cache.name
 end
 
@@ -461,6 +476,7 @@ local function read_state()
     local out = {}
     local context = player_context()
     out.in_game = context ~= nil
+    state.found.player = context ~= nil and "getPlayerContextRef" or false
     out.character = who_is_playing()
 
     local hp_obj = call(context, "get_HitPoint")
