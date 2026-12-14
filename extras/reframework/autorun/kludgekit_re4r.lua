@@ -199,6 +199,7 @@ local merc = { at = -10, controller = nil, dumped = false }
 local function merc_controller()
     local now = os.clock()
     if now - merc.at < 0.5 then return merc.controller end
+    state.found.mercenaries = false
     merc.at = now
     merc.controller = nil
     local scene = current_scene()
@@ -209,6 +210,7 @@ local function merc_controller()
     local ok, items = pcall(function() return found:get_elements() end)
     if ok and type(items) == "table" and items[1] ~= nil then
         merc.controller = items[1]
+        state.found.mercenaries = "MercenariesModeController"
     end
     return merc.controller
 end
@@ -355,17 +357,46 @@ end
 local function equipment(context)
     for _, getter in ipairs({ "get_BodyGameObject", "get_HeadGameObject" }) do
         local e = component(call(context, getter), "chainsaw.PlayerEquipment")
-        if e then return e end
+        if e then
+            state.found.equipment = getter
+            return e
+        end
     end
-    return nil
+    -- by the player's head object's name (DualSense Companion's fallback)
+    local scene = current_scene()
+    local e = component(call(scene, "findGameObject(System.String)", "ch0a0z0_head"), "chainsaw.PlayerEquipment")
+    state.found.equipment = e and "ch0a0z0_head" or false
+    return e
 end
 
+-- The inventory controller (it knows the equipped weapon's rounds): from the player, else the
+-- InventoryManager's table (as DualSense Companion finds it; the Mercenaries need the last one).
 local function inventory_controller()
     local player = call(singleton("chainsaw.PlayerManager"), "get_CurrentPlayer")
     local c = call(player, "get_InventoryController")
-    if c then return c end
+    if c then
+        state.found.inventory = "PlayerManager"
+        return c
+    end
     player = call(singleton("chainsaw.CharacterManager"), "get_ManualPlayer")
-    return call(player, "get_InventoryController")
+    c = call(player, "get_InventoryController")
+    if c then
+        state.found.inventory = "ManualPlayer"
+        return c
+    end
+    local table_ = field(singleton("chainsaw.InventoryManager"), "_ControllerTable")
+    local it = call(call(table_, "get_Values"), "GetEnumerator")
+    for _ = 1, 64 do -- bounded: never spin on a bad enumerator
+        if not (it and call(it, "MoveNext")) then break end
+        local controller = call(it, "get_Current")
+        local ok, name = pcall(function() return controller:get_type_definition():get_full_name() end)
+        if ok and name == "chainsaw.CsInventoryController" then
+            state.found.inventory = "InventoryManager"
+            return controller
+        end
+    end
+    state.found.inventory = false
+    return nil
 end
 
 -- Knives and grenades have no magazine (DualSense Companion's weapon ID families).
@@ -441,19 +472,25 @@ local function read_state()
         out.health_state = (r <= 0.25 and "Danger") or (r <= 0.5 and "Caution") or "Fine"
     end
 
-    local weapon = tonumber(call(equipment(context), "get_EquipWeaponID()"))
+    local gear = equipment(context)
+    local weapon = tonumber(call(gear, "get_EquipWeaponID()")) or tonumber(call(gear, "get_EquipWeaponID"))
     out.weapon_id = weapon
     local controller = inventory_controller()
-    if is_gun(weapon) and controller then
-        local item = call(controller, "getEquippedWeapon")
+    -- a gun, or a weapon this can't tell (then the equipped item says whether it holds rounds)
+    local maybe_gun = is_gun(weapon) or weapon == nil
+    if maybe_gun and controller then
+        local item = call(controller, "getEquippedWeapon") or call(controller, "getEquippedWeapon", 0)
         local ammo = tonumber(call(item, "get_CurrentAmmoCount"))
+        state.found.ammo = ammo ~= nil and "get_CurrentAmmoCount" or (item and "no ammo count" or "no equipped weapon")
         if ammo then
+            weapon = weapon or -1
             out.weapon_ammo = ammo
             local cap = tonumber(first_of("magazine", item, { "get_AmmoCapacity", "get_MaxAmmoCount", "getMaxAmmoCount",
                                                               "get_CurrentAmmoCapacity" }))
             local seen = math.max(state.max_seen[weapon] or 0, ammo)
             state.max_seen[weapon] = seen
-            out.weapon_max_ammo = cap or seen
+            -- a capacity that can't be the magazine (less than seen, or huge) is ignored
+            out.weapon_max_ammo = (cap and cap >= seen and cap <= 250) and cap or seen
         end
         local reloading = first_of("reloading", equipment(context), { "get_IsReloading", "get_IsReload", "isReloading" })
         out.is_reloading = reloading == true
