@@ -467,6 +467,38 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
             }
             _ => fail("usage: kludgekit nvforever preview SCENE [SECONDS]".to_string()),
         },
+        "deusex" => match words.get(1).map(|s| s.as_str()) {
+            Some("preview") => {
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("unatco");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::deus_ex::preview(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
+                    }
+                    None => fail(format!("no scene \"{}\"; try: {}", scene, crate::profiles::deus_ex::SCENES.join(", "))),
+                }
+            }
+            Some("sources") => {
+                let chosen = words.get(2).cloned().unwrap_or_else(|| store::Store::load().settings.deus_ex_dir);
+                match crate::deus_ex::game_dir(&chosen) {
+                    Some(g) => match crate::deus_ex::install_sources(&g) {
+                        Ok(p) => {
+                            println!("copied the UnrealScript sources to {}", p.display());
+                            println!("next: EditPackages=KludgeKitGSI in DeusEx.ini, ucc make, then ServerPackages/ServerActors (see extras/deus_ex/README.md)");
+                            0
+                        }
+                        Err(e) => fail(e.to_string()),
+                    },
+                    None => fail("Deus Ex's folder wasn't found; give it: kludgekit deusex sources FOLDER".to_string()),
+                }
+            }
+            _ => fail("usage: kludgekit deusex preview SCENE [SECONDS] | kludgekit deusex sources [FOLDER]".to_string()),
+        },
         "sts2" => match words.get(1).map(|s| s.as_str()) {
             Some("preview") => {
                 let scene = words.get(2).map(|s| s.as_str()).unwrap_or("ironclad");

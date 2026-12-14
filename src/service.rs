@@ -527,6 +527,8 @@ pub fn run() -> i32 {
         spawn_restarting("nvforever", crate::nvforever::serve);
         spawn_restarting("nvforever log", crate::nvlog::watch_in_helper);
         spawn_restarting("slay the spire 2", crate::sts2::watch_in_helper);
+        spawn_restarting("deus ex", crate::deus_ex::serve);
+        spawn_restarting("deus ex log", crate::deus_ex::watch_log_in_helper);
     }
     // The keyboard's nodes at the last look. When they change to a non-empty set (at login,
     // plugged in, or re-enumerated after sleep under new /dev/hidraw numbers) the whole profile is

@@ -6,6 +6,7 @@ pub mod sts;
 pub mod sts2;
 pub mod nvforever;
 pub mod re4r;
+pub mod deus_ex;
 
 /// Every key with its middle in 0–1 board coordinates (x left to right, y top to bottom).
 #[derive(Clone, Copy, Debug)]

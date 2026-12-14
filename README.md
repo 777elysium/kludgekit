@@ -486,6 +486,46 @@ working: REFramework's menu shows what the script found, and
 `kludgekit re9 preview SCENE [SECONDS]` prints a frame (`grace`, `leon`, `caution`, `danger`,
 `empty-mag`, `reload`, `damage`, `heal`, `death`).
 
+## Deus Ex (2000)
+
+Deus Ex lights the board in three layers. The first is UNATCO steel-blue at about a quarter
+brightness. It turns to a shimmering indigo while you're cloaked, pulses amber when enemies are
+searching and goes crimson when they're hostile. In a conversation or the data vault it's
+terminal cyan-green with a rolling scanline.
+
+The second layer is the keys:
+
+- 1–0 show your belt: white-blue weapons, amber tools, emerald medkits and orange-red grenades.
+- Q, E, Z and X pulse cyan while augmentations are on, and amber under 15 bioelectric energy.
+- R strobes crimson on an empty clip or a reload.
+
+The third layer is effects:
+
+- a crimson bleed from the edges when you're hit;
+- a heartbeat on the edges while your head or torso is under a quarter;
+- the bottom row red while your legs are;
+- a toxic green-yellow drift while you're poisoned or gassed;
+- an emerald wash when you heal and a cyan surge when you recharge;
+- a gold-cyan sweep along the home row on a skill upgrade;
+- a slow crimson fade when you die.
+
+The game's state comes from KludgeKitGSI, a small UnrealScript package in `extras/deus_ex/`. It
+reads JC's state ten times a second and sends it as JSON to UDP `127.0.0.1:41976`. If it can't
+open the socket, it writes `KKGSI:` lines to `System/DeusEx.log`, which KludgeKit follows while
+`DeusEx.exe` runs. Anything else can also write the same JSON to `/dev/shm/deusex_gsi.json`.
+Nothing is read from the game's memory. Without the package, a running game still shows the
+UNATCO base.
+
+The package has to be compiled once with the Deus Ex SDK's `ucc make`. The steps are in
+`extras/deus_ex/README.md`. **Settings → Game data → Deus Ex** (or
+`kludgekit deusex sources [FOLDER]`) copies the sources into the game folder and shows how far
+setup has got. Two lines in `DeusEx.ini` turn it on. The package hasn't been compiled or tried
+in the game yet, so expect to fix a thing or two on the first build.
+
+`kludgekit deusex preview SCENE [SECONDS]` prints a frame. The scenes are `unatco`, `cloaked`,
+`searching`, `hostile`, `datavault`, `low-energy`, `empty-clip`, `poisoned`, `damaged`,
+`low-hp`, `bio-recharge`, `skill-upgrade` and `death`.
+
 ## Game lighting
 
 **Settings → Game data → Show game data on the keys** (on by default) is all there is to it:

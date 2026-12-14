@@ -26,6 +26,7 @@ pub mod presets;
 pub mod profiles;
 pub mod protocol;
 pub mod nvforever;
+pub mod deus_ex;
 pub mod re4;
 pub mod re4r;
 pub mod reactive;

@@ -125,6 +125,7 @@ struct App {
     re4r_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
     /// Resident Evil Requiem: the same.
     re9_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    deus_ex_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
     sts_test_stance: usize,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
@@ -226,6 +227,7 @@ impl App {
             sts_test_char: 0,
             re4r_pick: None,
             re9_pick: None,
+            deus_ex_pick: None,
             sts_test_stance: 0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
@@ -2274,6 +2276,141 @@ impl App {
                     [r, g, b]; hidden_status is Hidden, Caution or Danger; rads run 0\u{2013}1000; hotkeys are 1\u{2013}8 in order. A \
                     rise in level, kills or crits (or \"crit\": true / \"kill\": true) plays its effect.");
                 ui.label(RichText::new(kludgekit::gsi::nvforever::EXAMPLE).monospace().small());
+            });
+        });
+
+        egui::CollapsingHeader::new("Deus Ex (2000)").id_salt("game-deusex").show(ui, |ui| {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "Through KludgeKitGSI, a small UnrealScript package you compile once: it sends JC's state to KludgeKit \
+                (nothing is read from the game's memory). UNATCO steel-blue at about a quarter; shimmering indigo while \
+                cloaked, a pulsing amber when enemies search, crimson when they're hostile, terminal cyan-green in a \
+                conversation or the data vault. Your belt on 1\u{2013}0 (white-blue weapons, amber tools, emerald medkits, \
+                orange-red grenades), Q E Z X pulsing cyan while augmentations run (amber under 15 energy), R strobing \
+                crimson on an empty clip or a reload. A crimson bleed when hit, a heartbeat on the edges while your head or \
+                torso is under a quarter, the bottom row red for crippled legs, a toxic drift when poisoned or gassed, an \
+                emerald heal wash, a cyan surge when you recharge, a gold-cyan sweep on a skill upgrade and a crimson fade \
+                on death. Without the package, a running game still shows the UNATCO base.");
+            match kludgekit::deus_ex::read_status() {
+                Some((j, age)) if age < 3 && j.get("head").is_some() => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let b = |k: &str| j.get(k).and_then(|v| v.boolean()).unwrap_or(false);
+                    let mut text = format!("\u{25cf} Head {} \u{00b7} Torso {} \u{00b7} Legs {} \u{00b7} Bio {}/{} \u{00b7} {}",
+                                           n("head"), n("torso"), n("legs"), n("bio"), n("max_bio"), s("alert"));
+                    if b("cloaked") {
+                        text += " \u{00b7} cloaked";
+                    }
+                    if b("menu") {
+                        text += " \u{00b7} conversation / data vault";
+                    }
+                    if b("poisoned") {
+                        text += " \u{00b7} poisoned";
+                    }
+                    if n("augs") > 0 {
+                        text += &format!(" \u{00b7} {} aug{} on", n("augs"), if n("augs") == 1 { "" } else { "s" });
+                    }
+                    if j.get("ammo").is_some() {
+                        text += &format!(" \u{00b7} clip {}", n("ammo"));
+                    }
+                    if b("dead") {
+                        text += " \u{00b7} dead";
+                    }
+                    text += &format!("  (from the {})", s("source"));
+                    ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+                    if let Some(kludgekit::json::Json::Arr(belt)) = j.get("belt") {
+                        let short = |v: &kludgekit::json::Json| match v.str().unwrap_or("") {
+                            "Weapon" => "W", "Tool" => "T", "Medkit" => "M", "Grenade" => "G", _ => "\u{00b7}",
+                        };
+                        let row: Vec<String> = belt.iter().enumerate()
+                            .map(|(i, v)| format!("{}:{}", (i + 1) % 10, short(v))).collect();
+                        ui.label(RichText::new(format!("Toolbelt  {}", row.join("  "))).monospace().small());
+                    }
+                }
+                Some((_, age)) if age < 3 => {
+                    ui.label(RichText::new("\u{25cf} The game is running (from its log; compile and turn on KludgeKitGSI for the rest)")
+                        .small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                _ => status_line(ui, last("deusex.log", "Not seen yet")),
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::deus_ex::SCENES {
+                    let (label, secs) = match scene {
+                        "unatco" => ("UNATCO", 3.0),
+                        "cloaked" => ("Cloaked", 3.0),
+                        "searching" => ("Searching", 3.0),
+                        "hostile" => ("Hostile", 3.0),
+                        "datavault" => ("Data vault", 3.0),
+                        "low-energy" => ("Low energy", 3.0),
+                        "empty-clip" => ("Empty clip", 3.0),
+                        "poisoned" => ("Poisoned", 4.0),
+                        "damaged" => ("Damage", 1.5),
+                        "low-hp" => ("Low HP", 3.0),
+                        "bio-recharge" => ("Bio recharge", 2.0),
+                        "skill-upgrade" => ("Skill upgrade", 2.5),
+                        _ => ("Death", 4.0),
+                    };
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Deus Ex test", kludgekit::profiles::deus_ex::preview, scene.to_string(), secs);
+                    }
+                }
+            });
+            if let Some(rx) = &self.deus_ex_pick {
+                if let Ok(answer) = rx.try_recv() {
+                    self.deus_ex_pick = None;
+                    match answer {
+                        Some(dir) => {
+                            self.store.settings.deus_ex_dir = dir;
+                            self.save();
+                        }
+                        None => self.say("No folder chooser found (kdialog or zenity); type the game's folder instead.", true),
+                    }
+                }
+            }
+            let found = kludgekit::deus_ex::game_dir(&self.store.settings.deus_ex_dir);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Game folder:").small());
+                let hint = kludgekit::deus_ex::game_dir("").map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "\u{2026}/steamapps/common/Deus Ex".into());
+                let r = ui.add(egui::TextEdit::singleline(&mut self.store.settings.deus_ex_dir).desired_width(300.0).hint_text(hint));
+                if r.lost_focus() {
+                    self.save();
+                }
+                if ui.add_enabled(self.deus_ex_pick.is_none(), egui::Button::new("Choose\u{2026}")).clicked() {
+                    self.deus_ex_pick = Some(choose_folder(ui.ctx(), "Deus Ex's folder"));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(found.is_some(), egui::Button::new("Copy UnrealScript sources"))
+                    .on_hover_text("Writes KludgeKitGSI.uc and KludgeKitLink.uc into the game's KludgeKitGSI/Classes folder, ready for ucc make").clicked()
+                {
+                    match kludgekit::deus_ex::install_sources(found.as_ref().unwrap()) {
+                        Ok(p) => self.say(format!("Copied the sources to {}. Add EditPackages=KludgeKitGSI to DeusEx.ini and run ucc make (see the setup notes).", p.display()), false),
+                        Err(e) => self.say(format!("Couldn't copy the sources: {}", e), true),
+                    }
+                }
+                if let Some(g) = &found {
+                    let step = match kludgekit::deus_ex::setup(g) {
+                        kludgekit::deus_ex::Setup::NoSources => "not set up",
+                        kludgekit::deus_ex::Setup::NotCompiled => "sources copied, not compiled yet",
+                        kludgekit::deus_ex::Setup::NotTurnedOn => "compiled, not turned on in DeusEx.ini",
+                        kludgekit::deus_ex::Setup::Ready => "compiled and turned on",
+                    };
+                    ui.label(RichText::new(format!("KludgeKitGSI: {}", step)).small());
+                }
+            });
+            egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("deusex-guide").show(ui, |ui| {
+                help(ui, "1. Install the Deus Ex SDK (or the Community Update's editing pack). 2. Copy the sources with the \
+                    button above. 3. In System/DeusEx.ini under [Editor.EditorEngine] add EditPackages=KludgeKitGSI, then run \
+                    ucc make in the System folder (through Wine or Proton). 4. Under [DeusEx.DeusExGameEngine] add the two \
+                    lines below. The package hasn't been tested in the game yet; tell me what the log says if it fails.");
+                ui.label(RichText::new("ServerPackages=KludgeKitGSI\nServerActors=KludgeKitGSI.KludgeKitGSI").monospace().small());
+                help(ui, "It sends JSON to the address below, or writes it to DeusEx.log as KKGSI: lines when it can't open \
+                    a socket. Anything else may also send packets or write the file; when they stop for two seconds the \
+                    board goes back to your profile.");
+                ui.label(RichText::new(format!("UDP datagrams to 127.0.0.1:{}\nthe file {} (rewritten as it changes)",
+                    kludgekit::gsi::deus_ex::UDP_PORT, kludgekit::gsi::deus_ex::SHM_PATH)).monospace().small());
+                ui.label(RichText::new(kludgekit::gsi::deus_ex::EXAMPLE).monospace().small());
             });
         });
 
