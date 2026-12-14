@@ -29,6 +29,8 @@ pub enum Zone {
     Village,
     Castle,
     Island,
+    /// the Mercenaries' fourth stage
+    Docks,
     Unknown,
 }
 
@@ -38,6 +40,7 @@ impl Zone {
             "village" => Zone::Village,
             "castle" => Zone::Castle,
             "island" => Zone::Island,
+            "docks" => Zone::Docks,
             _ => Zone::Unknown,
         }
     }
@@ -48,7 +51,11 @@ pub enum Who {
     Leon,
     Ashley,
     Ada,
-    /// the 2005 game's other modes (HUNK, Krauser, Wesker…)
+    /// the Mercenaries' (and the 2005 game's other modes')
+    Luis,
+    Krauser,
+    Hunk,
+    Wesker,
     Other,
 }
 
@@ -58,6 +65,10 @@ impl Who {
             "" | "leon" => Who::Leon,
             "ashley" => Who::Ashley,
             "ada" => Who::Ada,
+            "luis" => Who::Luis,
+            "krauser" => Who::Krauser,
+            "hunk" => Who::Hunk,
+            "wesker" => Who::Wesker,
             _ => Who::Other,
         }
     }
@@ -116,6 +127,16 @@ pub struct Snapshot {
     pub paused: bool,
     pub zone: Zone,
     pub chapter: Option<i64>,
+    /// in The Mercenaries
+    pub mercenaries: bool,
+    /// the Mercenaries' clock, combo and kills, when the script can read them
+    pub merc_time: Option<f32>,
+    pub merc_combo: Option<i64>,
+    pub merc_kills: Option<i64>,
+    /// Mayhem Mode: the gauge (0–1), whether it's on, and full gauges stocked
+    pub mayhem: Option<f32>,
+    pub mayhem_on: bool,
+    pub mayhem_stock: Option<i64>,
 }
 
 fn int(j: &Json, k: &str) -> Option<i64> {
@@ -148,6 +169,13 @@ impl Snapshot {
             paused: flag(j, "in_cutscene_or_pause"),
             zone: Zone::from(j.get("chapter_zone").and_then(|v| v.str()).unwrap_or("")),
             chapter: int(j, "chapter"),
+            mercenaries: j.get("mode").and_then(|v| v.str()).map(|m| m.eq_ignore_ascii_case("mercenaries")).unwrap_or(false),
+            merc_time: j.get("merc_time_left").and_then(|v| match v { Json::Num(n) => Some(*n as f32), _ => None }),
+            merc_combo: int(j, "merc_combo"),
+            merc_kills: int(j, "merc_kills"),
+            mayhem: j.get("merc_mayhem").and_then(|v| match v { Json::Num(n) => Some((*n as f32).clamp(0.0, 1.0)), _ => None }),
+            mayhem_on: flag(j, "merc_mayhem_on"),
+            mayhem_stock: int(j, "merc_mayhem_stock"),
         };
         s.health = j.get("health_state").and_then(|v| v.str()).and_then(Health::from).unwrap_or(Health::of(s.hp, s.max_hp));
         if let Some(Json::Arr(slots)) = j.get("quick_slots") {
@@ -182,6 +210,12 @@ pub enum Event {
     ParryOrMelee,
     /// more rounds in the same weapon
     Reloaded,
+    /// the Mercenaries' clock jumped up (a time bonus)
+    TimeBonus,
+    /// the combo reached another ten
+    ComboMilestone,
+    /// Mayhem Mode switched on
+    MayhemOn,
     Death,
 }
 
@@ -204,6 +238,17 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
     if matches!((prev.knife_uses, cur.knife_uses), (Some(a), Some(b)) if b > a) {
         out.push(Event::ParryOrMelee);
     }
+    if prev.mercenaries && cur.mercenaries {
+        if matches!((prev.merc_time, cur.merc_time), (Some(a), Some(b)) if b > a + 4.0) {
+            out.push(Event::TimeBonus);
+        }
+        if matches!((prev.merc_combo, cur.merc_combo), (Some(a), Some(b)) if b >= 10 && b / 10 > a / 10) {
+            out.push(Event::ComboMilestone);
+        }
+        if cur.mayhem_on && !prev.mayhem_on {
+            out.push(Event::MayhemOn);
+        }
+    }
     if prev.weapon_id.is_some() && prev.weapon_id == cur.weapon_id && matches!((prev.ammo, cur.ammo), (Some(a), Some(b)) if b > a) {
         out.push(Event::Reloaded);
     }
@@ -215,10 +260,20 @@ pub struct Tracker {
     pub last: Option<(Snapshot, Instant)>,
     pub recent: Vec<(Event, Instant)>,
     pub dead_since: Option<Instant>,
+    /// the most time on the Mercenaries' clock this run (the clock bar's full length)
+    pub merc_full: f32,
 }
 
 impl Tracker {
     pub fn update(&mut self, s: Snapshot, now: Instant) {
+        match (s.mercenaries, s.merc_time) {
+            (true, Some(t)) => {
+                // a new run starts with more time than the last one had left at its end
+                let fresh = self.last.as_ref().map(|(p, _)| !p.mercenaries || p.merc_time.map(|pt| t > pt + 60.0).unwrap_or(true)).unwrap_or(true);
+                self.merc_full = if fresh { t } else { self.merc_full.max(t) };
+            }
+            _ => self.merc_full = 0.0,
+        }
         if let Some((prev, _)) = &self.last {
             for e in events(prev, &s) {
                 self.recent.push((e, now));
@@ -328,6 +383,10 @@ mod tests {
         assert_eq!(p.quick_slots, Some([true, true, false, true, false, false, false, true]));
         assert_eq!(p.who, Who::Leon);
         assert_eq!(sample(&[("character", s("Ada"))]).who, Who::Ada);
+        let m = sample(&[("mode", s("Mercenaries")), ("chapter_zone", s("Docks")), ("character", s("Krauser")),
+                         ("merc_time_left", n(95)), ("merc_combo", n(12)), ("merc_kills", n(40))]);
+        assert_eq!((m.mercenaries, m.zone, m.who, m.merc_time, m.merc_combo, m.merc_kills),
+                   (true, Zone::Docks, Who::Krauser, Some(95.0), Some(12), Some(40)));
         // health from the numbers when the script leaves it out
         let q = Snapshot::from_json(&crate::json::parse(r#"{"current_hp":250,"max_hp":1200}"#).unwrap()).unwrap();
         assert_eq!((q.health, q.ammo, q.knife, q.zone, q.quick_slots), (Health::Danger, None, None, Zone::Unknown, None));
@@ -348,6 +407,20 @@ mod tests {
         assert_eq!(events(&sample(&[("weapon_ammo", n(0))]), &a), vec![Event::Reloaded]);
         assert_eq!(events(&sample(&[("weapon_ammo", n(0))]), &sample(&[("weapon_id", n(4100))])), vec![], "a weapon change");
         assert!(sample(&[("weapon_ammo", n(2))]).low_ammo() && !a.low_ammo());
+        let merc = |t: i64, c: i64| sample(&[("mode", s("Mercenaries")), ("merc_time_left", n(t)), ("merc_combo", n(c))]);
+        assert_eq!(events(&merc(60, 3), &merc(59, 4)), vec![]);
+        assert_eq!(events(&merc(60, 9), &merc(90, 10)), vec![Event::TimeBonus, Event::ComboMilestone]);
+        assert_eq!(events(&merc(60, 19), &merc(59, 0)), vec![], "a combo that ends");
+        let on = sample(&[("mode", s("Mercenaries")), ("merc_mayhem_on", Json::Bool(true)), ("merc_mayhem", n(1))]);
+        assert_eq!((on.mayhem, on.mayhem_on), (Some(1.0), true));
+        assert_eq!(events(&merc(60, 3), &on), vec![Event::MayhemOn]);
+        let t0 = Instant::now();
+        let mut tr = Tracker::default();
+        tr.update(merc(180, 0), t0);
+        tr.update(merc(170, 0), t0);
+        assert_eq!(tr.merc_full, 180.0);
+        tr.update(merc(200, 0), t0);
+        assert_eq!(tr.merc_full, 200.0, "a bonus past the start fills the bar");
         // menus and loading (no player) make no events
         assert_eq!(events(&sample(&[("in_game", Json::Bool(false))]), &sample(&[("current_hp", n(10))])), vec![]);
         let t0 = Instant::now();

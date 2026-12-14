@@ -26,6 +26,14 @@
 --   merchant    chainsaw.gui.shop.InGameShopGuiState_Enter / _Close (hooked)
 --   character   chainsaw.InventoryManager's _ControllerTable: the key-item controller's context
 --               index says who's playing (4000 Leon, 4100 Ashley, 4200 Ada)
+--   Mercenaries the scene's chainsaw.MercenariesModeController: get_StageKind() (0 Village,
+--               1 Castle, 2 Island, 3 Docks) and _PlayerCharacterKind (0 Leon, 1 Luis, 2 Krauser,
+--               3 HUNK, 4 Ada, 5 Wesker), as the RE4R Archipelago client reads them.
+--               The time left, the combo, the kills and Mayhem Mode (its gauge, whether it's on and
+--               the stocked gauges) are tried by likely names; the first time
+--               the mode runs, the controller's own field and method names (with the numbers in
+--               them) go to reframework/data/kludgekit_re4r_mercenaries.txt, so the right ones
+--               can be filled in.
 -- Not yet known for sure, so tried and reported in the menu (and in kludgekit_re4r_status.txt):
 -- the magazine size (else the most rounds seen in this weapon), reloading, the quick-select
 -- slots and the typewriter. Anything not found is left out of the file, and KludgeKit leaves
@@ -177,6 +185,173 @@ local function main_flow_manager()
     return flow_cache
 end
 
+-- -- The Mercenaries --------------------------------------------------------------------
+local function current_scene()
+    local ok, scene = pcall(function()
+        local sm = sdk.get_native_singleton("via.SceneManager")
+        return sdk.call_native_func(sm, sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    end)
+    if ok then return scene end
+    return nil
+end
+
+local merc = { at = -10, controller = nil, dumped = false }
+local function merc_controller()
+    local now = os.clock()
+    if now - merc.at < 0.5 then return merc.controller end
+    merc.at = now
+    merc.controller = nil
+    local scene = current_scene()
+    local okt, t = pcall(sdk.typeof, "chainsaw.MercenariesModeController")
+    if scene == nil or not okt or t == nil then return nil end
+    local found = call(scene, "findComponents(System.Type)", t) or call(scene, "findComponents", t)
+    if found == nil then return nil end
+    local ok, items = pcall(function() return found:get_elements() end)
+    if ok and type(items) == "table" and items[1] ~= nil then
+        merc.controller = items[1]
+    end
+    return merc.controller
+end
+
+local MERC_STAGES = { [0] = "Village", [1] = "Castle", [2] = "Island", [3] = "Docks" }
+local MERC_PEOPLE = { [0] = "Leon", [1] = "Luis", [2] = "Krauser", [3] = "HUNK", [4] = "Ada", [5] = "Wesker" }
+
+local function number_of(obj, names)
+    for _, n in ipairs(names) do
+        local v
+        if n:sub(1, 1) == "_" then v = field(obj, n) else v = call(obj, n) end
+        if type(v) == "number" then return v, n end
+        -- a timer or counter kept in its own small object (SimpleAntiMemoryCheat… and the like)
+        if v ~= nil and type(v) == "userdata" then
+            local inner = call(v, "get_Value") or call(v, "get_Value()") or field(v, "_Value")
+            if type(inner) == "number" then return inner, n end
+        end
+    end
+    return nil, nil
+end
+
+-- Once: the controller's fields and methods, with the numbers they hold now.
+local function dump_merc(controller)
+    if merc.dumped then return end
+    merc.dumped = true
+    local ok, td = pcall(controller.get_type_definition, controller)
+    if not ok or td == nil then return end
+    local lines = { "KludgeKit: chainsaw.MercenariesModeController, " .. os.date() }
+    local okf, fields = pcall(td.get_fields, td)
+    if okf and type(fields) == "table" then
+        for _, f in ipairs(fields) do
+            local name = f:get_name()
+            local okv, v = pcall(f.get_data, f, controller)
+            local shown = okv and (type(v) == "number" or type(v) == "boolean") and tostring(v) or ""
+            local okn, tn = pcall(function() return f:get_type():get_full_name() end)
+            lines[#lines + 1] = "field " .. name .. " : " .. (okn and tn or "?") .. (shown ~= "" and (" = " .. shown) or "")
+        end
+    end
+    local okm, methods = pcall(td.get_methods, td)
+    if okm and type(methods) == "table" then
+        for _, m in ipairs(methods) do
+            local name = m:get_name()
+            if name:find("^get_") or name:find("^is") or name:find("Time") or name:find("Combo") or name:find("Kill")
+                or name:find("Score") or name:find("Mayhem") then
+                lines[#lines + 1] = "method " .. name
+            end
+        end
+    end
+    -- Mayhem Mode may be kept elsewhere: the manager's and the player context's names that say so
+    for _, who in ipairs({ { "chainsaw.MercenariesManager", singleton("chainsaw.MercenariesManager") },
+                           { "player context", player_context() } }) do
+        local obj = who[2]
+        local okd, d = pcall(function() return obj:get_type_definition() end)
+        if okd and d then
+            lines[#lines + 1] = "-- " .. who[1] .. " (" .. tostring(d:get_full_name()) .. ")"
+            local okf2, fs = pcall(d.get_fields, d)
+            for _, f in ipairs(okf2 and fs or {}) do
+                local name = f:get_name()
+                if who[1] == "chainsaw.MercenariesManager" or name:find("Mayhem") then
+                    local okv, v = pcall(f.get_data, f, obj)
+                    local shown = okv and (type(v) == "number" or type(v) == "boolean") and (" = " .. tostring(v)) or ""
+                    lines[#lines + 1] = "field " .. name .. shown
+                end
+            end
+            local okm2, ms = pcall(d.get_methods, d)
+            for _, m in ipairs(okm2 and ms or {}) do
+                if m:get_name():find("Mayhem") then lines[#lines + 1] = "method " .. m:get_name() end
+            end
+        end
+    end
+    local f = io.open("kludgekit_re4r_mercenaries.txt", "wb")
+    if f then
+        f:write(table.concat(lines, "\n") .. "\n")
+        f:close()
+    end
+end
+
+local function read_mercenaries(out)
+    local c = merc_controller()
+    if c == nil then return end
+    out.mode = "Mercenaries"
+    local stage = tonumber(call(c, "get_StageKind")) or tonumber(field(c, "_StageKind"))
+    out.chapter_zone = MERC_STAGES[stage] or out.chapter_zone
+    local who = tonumber(field(c, "_PlayerCharacterKind"))
+    out.character = MERC_PEOPLE[who] or out.character
+    out.chapter = nil
+    local time, tname = number_of(c, { "get_RemainingTime", "get_RemainTime", "get_LeftTime", "get_TimeLimit",
+        "get_Timer", "_RemainingTime", "_RemainTime", "_LeftTime", "_Timer", "_Time" })
+    if time then
+        out.merc_time_left = math.floor(time * 10 + 0.5) / 10
+        state.found.merc_time = tname
+    else
+        state.found.merc_time = false
+    end
+    local combo, cname = number_of(c, { "get_Combo", "get_ComboCount", "get_CurrentCombo", "_Combo", "_ComboCount",
+        "_CurrentCombo" })
+    if combo then
+        out.merc_combo = math.floor(combo)
+        state.found.merc_combo = cname
+    else
+        state.found.merc_combo = false
+    end
+    -- Mayhem Mode: the gauge (as a share of a full one), whether it's on, and full gauges stocked
+    local gauge, gname = number_of(c, { "get_MayhemGauge", "get_MayhemGaugeRate", "get_MayhemPoint", "get_MayhemValue",
+        "_MayhemGauge", "_MayhemGaugeRate", "_MayhemPoint", "_MayhemValue", "_MayhemModeGauge" })
+    if gauge then
+        local top = number_of(c, { "get_MayhemGaugeMax", "get_MayhemPointMax", "_MayhemGaugeMax", "_MayhemPointMax",
+            "_MayhemMax" })
+        if top and top > 0 then gauge = gauge / top elseif gauge > 1 then gauge = gauge / 100 end
+        out.merc_mayhem = math.max(0, math.min(1, math.floor(gauge * 100 + 0.5) / 100))
+        state.found.mayhem_gauge = gname
+    else
+        state.found.mayhem_gauge = false
+    end
+    local on = nil
+    for _, n in ipairs({ "get_IsMayhem", "get_IsMayhemMode", "isMayhemMode", "_IsMayhem", "_IsMayhemMode", "_MayhemMode" }) do
+        local v
+        if n:sub(1, 1) == "_" then v = field(c, n) else v = call(c, n) end
+        if type(v) == "boolean" then
+            on = v
+            state.found.mayhem_on = n
+            break
+        end
+    end
+    if on == nil then state.found.mayhem_on = false end
+    out.merc_mayhem_on = on
+    local stock, sname = number_of(c, { "get_MayhemStock", "get_MayhemStockCount", "_MayhemStock", "_MayhemStockCount" })
+    if stock then
+        out.merc_mayhem_stock = math.floor(stock)
+        state.found.mayhem_stock = sname
+    else
+        state.found.mayhem_stock = false
+    end
+    local kills, kname = number_of(c, { "get_KillCount", "get_Kill", "_KillCount", "_Kill", "_Kills" })
+    if kills then
+        out.merc_kills = math.floor(kills)
+        state.found.merc_kills = kname
+    else
+        state.found.merc_kills = false
+    end
+    pcall(dump_merc, c)
+end
+
 local function equipment(context)
     for _, getter in ipairs({ "get_BodyGameObject", "get_HeadGameObject" }) do
         local e = component(call(context, getter), "chainsaw.PlayerEquipment")
@@ -308,6 +483,7 @@ local function read_state()
     local event = call(singleton("chainsaw.GuiManager"), "get_IsPlayingEvent") == true
     local paused = call(main_flow_manager(), "get_IsInPause") == true
     out.in_cutscene_or_pause = event or paused
+    read_mercenaries(out)
     out.in_merchant_or_typewriter = state.in_shop or state.in_typewriter
     return out
 end

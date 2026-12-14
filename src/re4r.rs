@@ -47,6 +47,24 @@ fn write_status(s: &re4r::Snapshot) {
     if let Some(c) = s.chapter {
         f.push(("chapter", json::n(c)));
     }
+    if s.mercenaries {
+        f.push(("mercenaries", Json::Bool(true)));
+        if let Some(t) = s.merc_time {
+            f.push(("merc_time", json::n(t.round() as i64)));
+        }
+        if let Some(c) = s.merc_combo {
+            f.push(("merc_combo", json::n(c)));
+        }
+        if let Some(k) = s.merc_kills {
+            f.push(("merc_kills", json::n(k)));
+        }
+        if let Some(m) = s.mayhem {
+            f.push(("mayhem", json::n((m * 100.0).round() as i64)));
+        }
+        if s.mayhem_on {
+            f.push(("mayhem_on", Json::Bool(true)));
+        }
+    }
     let _ = std::fs::write(status_path(), json::obj(f).to_string());
 }
 

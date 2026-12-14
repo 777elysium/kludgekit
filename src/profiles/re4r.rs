@@ -11,6 +11,15 @@
 //!
 //! Playing as Ada, the area's colours take a crimson tint, and Esc and Backspace show her red.
 //!
+//! The Mercenaries: the stage's mood (the docks a sea-teal), Esc and Backspace in your
+//! character's colour (Leon blue, Luis brown, Krauser olive, HUNK grey, Ada red, Wesker gold),
+//! the clock as a bar draining along the bottom row (green, amber below half, red pulsing below a
+//! fifth and in the last 30 seconds), Caps glowing gold with the combo, a gold ring from the middle
+//! at every tenth of a combo, and a green wash rising from the bar on a time bonus. Mayhem Mode:
+//! its gauge fills the number row in your character's colour (gold once full), the stocked gauges
+//! light - and =; switched on, the board burns in your character's colour round a white-hot gauge
+//! draining along the number row, starting with a burst from the middle.
+//!
 //! Both games use it: `crate::re4r` (the 2023 remake, through its REFramework script) and
 //! `crate::re4` (the 2005 game).
 //! 3. Events over (x, y, t): the health border (a faint green edge when Fine, amber on Caution, a
@@ -32,6 +41,21 @@ pub const ISLAND: [u8; 3] = [140, 160, 180];
 pub const MERCHANT: [u8; 3] = [130, 40, 210];
 pub const FLAME: [u8; 3] = [255, 120, 30];
 pub const ADA: [u8; 3] = [220, 0, 50];
+pub const DOCKS: [u8; 3] = [30, 120, 130];
+const CLOCK: [&str; 10] = ["Z", "X", "C", "V", "B", "N", "M", "Comma", "Period", "Slash"];
+
+/// Who's playing, as a colour.
+pub fn who_colour(w: Who) -> [u8; 3] {
+    match w {
+        Who::Leon | Who::Other => [60, 120, 255],
+        Who::Ashley => [255, 120, 20],
+        Who::Ada => ADA,
+        Who::Luis => [190, 110, 50],
+        Who::Krauser => [150, 140, 40],
+        Who::Hunk => [120, 140, 130],
+        Who::Wesker => [255, 200, 40],
+    }
+}
 const CRIMSON: [u8; 3] = [210, 0, 20];
 const AMBER: [u8; 3] = [255, 165, 30];
 const CYAN: [u8; 3] = [0, 210, 230];
@@ -64,10 +88,71 @@ fn base(s: &Snapshot, k: &Spot, t: f32) -> [u8; 3] {
         Zone::Village => mix(VILLAGE, [40, 60, 90], 0.5 + 0.5 * (t * 0.3 + k.x * 2.0).sin() * 0.5),
         Zone::Castle => mix(CASTLE_CRIMSON, CASTLE_AMBER, (0.35 + 0.3 * (t * 0.7 + k.x * 3.0).sin() + 0.25 * (1.0 - k.y)).clamp(0.0, 1.0)),
         Zone::Island => mix(ISLAND, [90, 110, 130], 0.5 + 0.5 * (t * 0.4 - k.y * 3.0).sin()),
+        Zone::Docks => mix(DOCKS, [150, 80, 40], (0.12 + 0.12 * (t * 0.5 + k.x * 4.0 - k.y * 2.0).sin()).clamp(0.0, 1.0)),
         Zone::Unknown => [110, 110, 120],
     };
     let c = if s.who == Who::Ada { mix(c, ADA, 0.45) } else { c };
     scale(c, if s.paused { LEVEL * 0.4 } else { LEVEL })
+}
+
+/// The Mercenaries' clock along the bottom row, and the combo on Caps.
+fn merc_keys(s: &Snapshot, full: f32, k: &Spot, t: f32) -> Option<[u8; 3]> {
+    if !s.mercenaries {
+        return None;
+    }
+    if let (Some(left), Some(i)) = (s.merc_time, CLOCK.iter().position(|id| *id == k.id)) {
+        if full <= 0.0 {
+            return None;
+        }
+        let share = (left / full).clamp(0.0, 1.0);
+        let lit = (share * 10.0).ceil() as usize;
+        if i >= lit {
+            return Some([20, 20, 24]);
+        }
+        let urgent = share < 0.2 || left < 30.0;
+        let c = if urgent { [255, 20, 20] } else if share < 0.5 { AMBER } else { [40, 220, 80] };
+        let pulse = if urgent { 0.35 + 0.65 * (0.5 + 0.5 * (t * if left < 10.0 { 9.0 } else { 5.0 }).sin()) } else { 1.0 };
+        // the last lit key holds what's left of its tenth
+        let part = if i + 1 == lit { (share * 10.0 - i as f32).clamp(0.25, 1.0) } else { 1.0 };
+        return Some(scale(c, pulse * part));
+    }
+    if k.id == "Caps" {
+        let combo = s.merc_combo.filter(|c| *c > 0)?;
+        return Some(scale(GOLD_COMBO, 0.35 + 0.65 * (combo.min(50) as f32 / 50.0)));
+    }
+    None
+}
+
+const GOLD_COMBO: [u8; 3] = [255, 190, 30];
+const MAYHEM_ROW: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
+/// Mayhem Mode's gauge on the number row and its stock on - and =.
+fn mayhem_keys(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
+    if !s.mercenaries {
+        return None;
+    }
+    let me = who_colour(s.who);
+    if let Some(i) = MAYHEM_ROW.iter().position(|id| *id == k.id) {
+        let g = s.mayhem?;
+        let lit = (g * 10.0).ceil() as usize;
+        if i >= lit {
+            return Some([18, 14, 14]);
+        }
+        let c = if s.mayhem_on {
+            mix([255, 255, 230], me, 0.3 + 0.3 * (0.5 + 0.5 * (t * 12.0 + i as f32).sin()))
+        } else if g >= 1.0 {
+            scale(GOLD_COMBO, 0.7 + 0.3 * (0.5 + 0.5 * (t * 3.0).sin()))
+        } else {
+            me
+        };
+        return Some(c);
+    }
+    if k.id == "Minus" || k.id == "Equal" {
+        let n = s.mayhem_stock?;
+        let need = if k.id == "Minus" { 1 } else { 2 };
+        return Some(if n >= need { GOLD_COMBO } else { [18, 14, 14] });
+    }
+    None
 }
 
 /// Layer 2.
@@ -78,8 +163,8 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
     if WASD.contains(&k.id) {
         return Some([235, 235, 235]);
     }
-    if s.who == Who::Ada && (k.id == "Esc" || k.id == "Backspace") {
-        return Some(ADA);
+    if (s.who != Who::Leon || s.mercenaries) && (k.id == "Esc" || k.id == "Backspace") {
+        return Some(who_colour(s.who));
     }
     if k.id == "R" {
         if s.needs_reload() {
@@ -127,8 +212,15 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
     let heal = tr.since(Event::Heal, now, 1.2);
     let parry = tr.since(Event::ParryOrMelee, now, 0.5);
     let reloaded = tr.since(Event::Reloaded, now, 0.6);
+    let bonus = tr.since(Event::TimeBonus, now, 1.0);
+    let milestone = tr.since(Event::ComboMilestone, now, 0.8);
+    let mayhem_start = tr.since(Event::MayhemOn, now, 0.9);
     spots().iter().map(|k| {
-        let mut lit = if dead.is_none() { key_state(s, k, t) } else { None };
+        let mut lit = if dead.is_none() {
+            merc_keys(s, tr.merc_full, k, t).or_else(|| mayhem_keys(s, k, t)).or_else(|| key_state(s, k, t))
+        } else {
+            None
+        };
         if let (Some(age), "R", None) = (reloaded, k.id, dead) {
             if !s.paused && !s.merchant {
                 lit = Some(scale([0, 255, 80], 1.0 - age / 0.6 * 0.6));
@@ -155,6 +247,27 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
         if let Some(age) = heal {
             c = mix(c, HERB, rising(k, age, 0.9, 0.25) * (1.0 - age / 1.2));
         }
+        if s.mercenaries && s.mayhem_on && dead.is_none() && lit.is_none() {
+            // Mayhem: the board burns in your colour, flaring at the edges
+            let f = (t * 10.0) as u32;
+            let flick = noise(k.led, f) * (1.0 - (t * 10.0).fract()) + noise(k.led, f + 1) * (t * 10.0).fract();
+            let heat = (0.35 + 0.65 * edge(k).powi(2)) * (0.6 + 0.4 * flick);
+            c = mix(c, mix(who_colour(s.who), [255, 230, 160], heat * 0.4), 0.55 * heat + 0.2);
+        }
+        if let Some(age) = mayhem_start {
+            let d = ((k.x - 0.5).powi(2) + ((k.y - 0.5) * 0.45).powi(2)).sqrt();
+            let ring = (-((d - age / 0.9 * 0.75) / 0.1).powi(2)).exp();
+            c = mix(c, [255, 245, 220], ring * (1.0 - age / 0.9));
+        }
+        if let Some(age) = bonus {
+            // time won back: a green wash rising from the clock
+            c = mix(c, [60, 255, 110], rising(k, age, 0.8, 0.25) * (1.0 - age / 1.0));
+        }
+        if let Some(age) = milestone {
+            let d = ((k.x - 0.5).powi(2) + ((k.y - 0.5) * 0.45).powi(2)).sqrt();
+            let ring = (-((d - age / 0.8 * 0.7) / 0.07).powi(2)).exp();
+            c = mix(c, GOLD_COMBO, ring * (1.0 - age / 0.8));
+        }
         if let Some(age) = parry {
             // a knife slash: a thin steel-white edge cutting diagonally across the board in a
             // quarter of a second, leaving a faint cold trail; Space (the knife) flashes as it starts
@@ -175,8 +288,9 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 }
 
 /// The preview gallery and Settings test buttons.
-pub const SCENES: [&str; 13] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "empty-mag",
-                                "knife-broken", "damage", "heal", "parry", "death"];
+pub const SCENES: [&str; 19] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "empty-mag",
+                                "knife-broken", "damage", "heal", "parry", "death", "mercs-docks", "mercs-last-seconds",
+                                "mercs-time-bonus", "mercs-combo", "mercs-mayhem-ready", "mercs-mayhem"];
 
 /// The 2005 game's looks (no quick-select, a knife that never breaks, Ashley on Space).
 pub const SCENES_2005: [&str; 14] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "low-ammo",
@@ -226,12 +340,30 @@ pub fn preview(scene: &str, at: f32) -> Option<Vec<Entry>> {
     use crate::gsi::re4r::sample;
     use crate::json::{n, s, Json};
     let hold = |c: &[(&str, Json)]| (sample(c), sample(c));
+    // Krauser on the docks, no quick-select shown
+    let merc = |c: &[(&str, Json)]| {
+        let mut v: Vec<(&str, Json)> = vec![("mode", s("Mercenaries")), ("chapter_zone", s("Docks")), ("character", s("Krauser")),
+                                            ("quick_slots", Json::Null), ("merc_kills", n(31))];
+        v.extend_from_slice(c);
+        sample(&v)
+    };
+    let hold_merc = |c: &[(&str, Json)]| (merc(c), merc(c));
     let (before, after) = match scene {
         "village" => hold(&[]),
         "castle" => hold(&[("chapter_zone", s("Castle"))]),
         "island" => hold(&[("chapter_zone", s("Island"))]),
         "merchant" => hold(&[("in_merchant_or_typewriter", Json::Bool(true))]),
         "ada" => hold(&[("character", s("Ada")), ("chapter_zone", s("Castle"))]),
+        "mercs-docks" => {
+            let start = merc(&[("merc_time_left", n(180))]);
+            (start, merc(&[("merc_time_left", n(130)), ("merc_combo", n(7))]))
+        }
+        "mercs-last-seconds" => (merc(&[("merc_time_left", n(180))]), merc(&[("merc_time_left", n(22))])),
+        "mercs-time-bonus" => (merc(&[("merc_time_left", n(70))]), merc(&[("merc_time_left", n(100))])),
+        "mercs-mayhem-ready" => hold_merc(&[("merc_time_left", n(140)), ("merc_mayhem", n(1)), ("merc_mayhem_stock", n(1))]),
+        "mercs-mayhem" => (merc(&[("merc_time_left", n(140)), ("merc_mayhem", n(1))]),
+                           merc(&[("merc_time_left", n(139)), ("merc_mayhem", Json::Num(0.7)), ("merc_mayhem_on", Json::Bool(true))])),
+        "mercs-combo" => (merc(&[("merc_time_left", n(150)), ("merc_combo", n(19))]), merc(&[("merc_time_left", n(149)), ("merc_combo", n(20))])),
         "caution" => hold(&[("current_hp", n(500)), ("health_state", s("Caution"))]),
         "danger" => hold(&[("current_hp", n(200)), ("health_state", s("Danger"))]),
         "empty-mag" => hold(&[("weapon_ammo", n(0))]),
@@ -308,6 +440,44 @@ mod tests {
         let leon = preview("castle", 1.0).unwrap();
         assert_ne!(at(&leon, "Esc"), ADA);
         assert_ne!(at(&leon, "G"), at(&preview("ada", 1.0).unwrap(), "G"));
+    }
+
+    #[test]
+    fn mercenaries() {
+        for scene in ["mercs-docks", "mercs-last-seconds", "mercs-time-bonus", "mercs-combo"] {
+            assert_eq!(preview(scene, 0.3).unwrap().len(), spots().len(), "{}", scene);
+        }
+        let l = preview("mercs-docks", 1.0).unwrap();
+        assert_eq!(at(&l, "Esc"), who_colour(Who::Krauser));
+        let [r, g, b] = at(&l, "H");
+        assert!(g > r && b > r, "sea-teal docks {:?}", [r, g, b]);
+        // 130 of 180 s: 8 of the 10 clock keys (Z to Comma), green
+        assert_eq!(at(&l, "Z"), [40, 220, 80]);
+        assert_ne!(at(&l, "Comma"), [20, 20, 24]);
+        assert_eq!(at(&l, "Period"), [20, 20, 24]);
+        assert_eq!(at(&l, "Slash"), [20, 20, 24]);
+        assert!(at(&l, "Caps")[0] > 100, "the combo on Caps");
+        // the last seconds: red, pulsing
+        // 22 of 180 s: Z full, X with the little that's left of its tenth
+        let reds = (0..10).map(|i| at(&preview("mercs-last-seconds", i as f32 * 0.07).unwrap(), "Z")).collect::<Vec<_>>();
+        assert!(reds.iter().all(|c| c[0] > c[1] + 20) && reds.iter().any(|c| c[0] > 200) && reds.iter().any(|c| c[0] < 180));
+        assert_eq!(at(&preview("mercs-last-seconds", 0.1).unwrap(), "C"), [20, 20, 24]);
+        let bonus = (0..10).map(|i| at(&preview("mercs-time-bonus", i as f32 * 0.06).unwrap(), "G")[1]).max().unwrap();
+        assert!(bonus > 150, "the time-bonus wash rises past G");
+        let ring = (0..12).map(|i| at(&preview("mercs-combo", i as f32 * 0.06).unwrap(), "U")[0]).max().unwrap();
+        assert!(ring > 200, "the combo ring");
+        // Mayhem: a full gauge pulses gold on the number row, one stock on -
+        let ready = preview("mercs-mayhem-ready", 0.5).unwrap();
+        assert!(at(&ready, "1")[0] > 150 && at(&ready, "0")[0] > 150 && at(&ready, "1")[2] < 60, "gold {:?}", at(&ready, "1"));
+        assert_eq!(at(&ready, "Minus"), GOLD_COMBO);
+        assert_eq!(at(&ready, "Equal"), [18, 14, 14]);
+        // on: the gauge white-hot and draining (7 of 10), the board burning
+        let on = preview("mercs-mayhem", 1.2).unwrap();
+        assert!(at(&on, "1")[0] > 180 && at(&on, "1")[1] > 150, "white-hot {:?}", at(&on, "1"));
+        assert_eq!(at(&on, "8"), [18, 14, 14]);
+        assert!(at(&on, "H")[0] > at(&preview("mercs-docks", 1.2).unwrap(), "H")[0] + 30, "the board burns");
+        let burst = (0..12).map(|i| at(&preview("mercs-mayhem", i as f32 * 0.07).unwrap(), "U")[2]).max().unwrap();
+        assert!(burst > 170, "the burst as it starts");
     }
 
     #[test]

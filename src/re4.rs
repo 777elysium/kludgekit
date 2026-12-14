@@ -213,7 +213,10 @@ impl State {
                 0 => Who::Leon,
                 1 => Who::Ashley,
                 2 => Who::Ada,
-                _ => Who::Other,
+                3 => Who::Hunk,
+                4 => Who::Krauser,
+                5 => Who::Wesker,
+                _ => Who::Leon,
             },
             merchant: self.flag(sta::INTO_SHOP) || self.flag(sta::TYPEWRITER),
             paused: [sta::MOVIE_ON, sta::MOVIE2_ON, sta::EVENT, sta::SUSPEND].iter().any(|f| self.flag(*f)),
@@ -224,6 +227,13 @@ impl State {
                 _ => Zone::Unknown,
             },
             chapter: None,
+            mercenaries: false,
+            merc_time: None,
+            merc_combo: None,
+            merc_kills: None,
+            mayhem: None,
+            mayhem_on: false,
+            mayhem_stock: None,
         }
     }
 }

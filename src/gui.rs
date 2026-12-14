@@ -2302,6 +2302,24 @@ impl App {
                     if j.get("merchant").and_then(|v| v.boolean()).unwrap_or(false) {
                         text += " \u{00b7} at the merchant";
                     }
+                    if j.get("mercenaries").is_some() {
+                        text += " \u{00b7} Mercenaries";
+                        if j.get("merc_time").is_some() {
+                            let t = n("merc_time");
+                            text += &format!(" {}:{:02} left", t / 60, t % 60);
+                        }
+                        if j.get("merc_combo").is_some() {
+                            text += &format!(", combo {}", n("merc_combo"));
+                        }
+                        if j.get("merc_kills").is_some() {
+                            text += &format!(", {} kills", n("merc_kills"));
+                        }
+                        if j.get("mayhem_on").is_some() {
+                            text += ", MAYHEM";
+                        } else if j.get("mayhem").is_some() {
+                            text += &format!(", Mayhem {}%", n("mayhem"));
+                        }
+                    }
                     if j.get("paused").and_then(|v| v.boolean()).unwrap_or(false) {
                         text += " \u{00b7} paused / cutscene";
                     }
@@ -2390,6 +2408,12 @@ impl App {
                         "damage" => ("Damage", 1.5),
                         "heal" => ("Heal", 2.0),
                         "parry" => ("Knife use", 1.5),
+                        "mercs-docks" => ("Mercenaries", 3.0),
+                        "mercs-last-seconds" => ("Last seconds", 3.0),
+                        "mercs-time-bonus" => ("Time bonus", 1.5),
+                        "mercs-combo" => ("Combo x10", 1.5),
+                        "mercs-mayhem-ready" => ("Mayhem ready", 3.0),
+                        "mercs-mayhem" => ("Mayhem Mode", 3.0),
                         _ => ("Death", 4.0),
                     };
                     if ui.small_button(label).clicked() {
