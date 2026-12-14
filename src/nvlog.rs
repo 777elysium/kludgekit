@@ -8,12 +8,20 @@
 //! - `vats mode: on (…)` / `vats mode: off (…)`;
 //! - `pipboy: up, …` / `pipboy: down`;
 //! - `player controls: all held, the player is dead`;
-//! - `radiation: … rads 212.4` (when the radiation around you changes).
+//! - `radiation: … rads 212.4` (when the radiation around you changes);
+//! - `hud: ammo count 7/24` (empty: no gun in hand), `combat: reloading round by round …`,
+//!   `combat: closing`, `combat: reloaded 5, magazine 8`: the magazine, for R;
+//! - `hud: sneak [HIDDEN]` (`[CAUTION]`, `[DANGER]`, `[DETECTED]`) and `hud: sneak off`;
+//! - `compass: 4 actors (2 hostile), …` and `hud: enemy health …` / `hud: enemy health off`:
+//!   whether there's anything to target, for V;
+//! - `load: restored <save>: …` and `new game: …`: you're in the world. The
+//!   bars are only logged when they change, so without these the keys waited for the first
+//!   change (a sprint, or spending AP) before lighting.
 //!
 //! The states go to `crate::nvforever`, which draws them with `profiles::nvforever` (packets
 //! from the game or a mod win over the log).
 
-use crate::gsi::nvforever::{HudColor, Snapshot, AMBER};
+use crate::gsi::nvforever::{Hidden, HudColor, Snapshot, AMBER};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -79,6 +87,73 @@ fn rgb_after(line: &str, key: &str) -> Option<[u8; 3]> {
 
 /// Applies one log line; true if it changed something.
 pub fn apply(s: &mut Snapshot, line: &str) -> bool {
+    if line.contains("load: restored ") || line.contains(" new game: ") {
+        // a save loaded or a new game began: the bars stand where they were (full until the log
+        // says otherwise; a save's damaged bars are logged as soon as the HUD draws them)
+        return true;
+    }
+    if let Some(i) = line.find("hud: ammo count") {
+        // "7/24": loaded and carried; nothing after it: no gun in hand
+        let rest = line[i + "hud: ammo count".len()..].trim();
+        match rest.split_once('/').and_then(|(l, _)| l.trim().parse::<i64>().ok()) {
+            Some(loaded) => {
+                s.clip = Some(loaded);
+                s.melee = false;
+                if loaded > 0 && s.reloading && s.max_clip.map(|m| loaded >= m).unwrap_or(false) {
+                    s.reloading = false;
+                }
+            }
+            None => {
+                s.clip = None;
+                s.max_clip = None;
+                s.melee = true;
+                s.reloading = false;
+            }
+        }
+        return true;
+    }
+    if line.contains("combat: reloading") {
+        s.reloading = true;
+        return true;
+    }
+    if line.contains("combat: closing") {
+        s.reloading = false; // a round-by-round reload ends (full, or the trigger was pulled)
+        return true;
+    }
+    if let Some(i) = line.find("combat: reloaded ") {
+        s.reloading = false;
+        if let Some(m) = line[i..].rsplit_once("magazine ").and_then(|(_, m)| m.trim().parse::<i64>().ok()) {
+            s.clip = Some(m);
+            s.max_clip = Some(m);
+        }
+        return true;
+    }
+    if let Some(i) = line.find("hud: sneak ") {
+        let word = line[i + "hud: sneak ".len()..].trim();
+        s.sneaking = !word.starts_with("off");
+        s.hidden = if word.starts_with("[HIDDEN]") {
+            Some(Hidden::Hidden)
+        } else if word.starts_with("[CAUTION]") {
+            Some(Hidden::Caution)
+        } else if word.starts_with("[DANGER]") || word.starts_with("[DETECTED]") {
+            Some(Hidden::Danger)
+        } else {
+            None
+        };
+        return true;
+    }
+    if let Some(i) = line.find("compass: ") {
+        // "compass: 4 actors (2 hostile), …"
+        if let Some(h) = line[i..].split_once(" actors (").and_then(|(_, r)| r.split_once(" hostile")).and_then(|(h, _)| h.trim().parse::<i64>().ok()) {
+            s.hostiles = Some(h);
+            return true;
+        }
+        return false;
+    }
+    if line.contains("hud: enemy health") {
+        s.enemy_in_sight = !line.trim_end().ends_with("hud: enemy health off");
+        return true;
+    }
     if line.contains("interface colours: HUD ") {
         // logged whenever the HUD or Pip-Boy colour setting changes
         if let Some(c) = rgb_after(line, "interface colours: HUD ") {
@@ -166,7 +241,8 @@ fn follow(path: &Path, pid: i32, home: &Path) {
     let Ok(mut f) = std::fs::File::open(path) else { return };
     let colour = std::fs::read_to_string(home.join("NVForever.ini")).map(|t| hud_colour(&t)).unwrap_or(AMBER);
     // NVForever only logs a bar when it changes, so both start full until it does
-    let mut s = Snapshot { hud: HudColor::Custom(colour), ..Snapshot::default() };
+    // nothing to target until the compass says otherwise
+    let mut s = Snapshot { hud: HudColor::Custom(colour), hostiles: Some(0), ..Snapshot::default() };
     let mut pos = 0u64;
     let mut partial = String::new();
     let mut seen = false;
@@ -233,6 +309,48 @@ mod tests {
         assert!(!s.dead);
         assert!(!apply(&mut s, "2026  INFO nvf_play::radiation: radiation: water Goodsprings takes 5 health (1 hit(s) in all)"));
         assert!(!apply(&mut s, "2026  INFO something else entirely"));
+        // in the world: a save loaded, or a new game
+        let mut w = fresh();
+        assert!(apply(&mut w, "2026-12-13T16:00:00Z  INFO nvf_play::script: load: restored /home/u/.local/share/nvforever/saves/Save 3.fos: 812 changed references, 140 quests, 2211 script instances"));
+        assert!(apply(&mut w, "2026-12-13T16:00:00Z  INFO nvf_play::script: new game: 3 placed actors start dead (Base Health 0)"));
+        // read with the settings, maybe at the main menu: not a sign of being in the world
+        assert!(!apply(&mut w, "2026-12-13T16:00:00Z  INFO nvf_play::game_start: game start: ChargenQuest=1 Intro=(none) (the ini)"));
+        assert!(!apply(&mut w, "2026  INFO nvforever::handoff: load: handing over to a new run with --menu"));
+        // the magazine
+        let mut g = fresh();
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 2/24"));
+        assert_eq!((g.clip, g.melee, g.needs_reload()), (Some(2), false, false));
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 0/24"));
+        assert!(g.needs_reload());
+        assert!(apply(&mut g, "2026  INFO nvf_play::combat: combat: reloaded 8, magazine 8"));
+        assert_eq!((g.clip, g.max_clip, g.needs_reload()), (Some(8), Some(8), false));
+        assert!(apply(&mut g, "2026  INFO nvf_play::combat: combat: reloading round by round (opens 0.40 s, 0.50 s a round, closes 0.30 s)"));
+        assert!(g.needs_reload());
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count 8/16"));
+        assert!(!g.needs_reload(), "a full magazine ends the reload");
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: ammo count "));
+        assert!(g.melee && !g.needs_reload(), "a melee weapon: no R");
+        // stealth
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: sneak [CAUTION]"));
+        assert_eq!((g.sneaking, g.hidden), (true, Some(Hidden::Caution)));
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: sneak [DETECTED] (Cazador)"));
+        assert_eq!(g.hidden, Some(Hidden::Danger));
+        assert!(apply(&mut g, "2026  INFO nvf_play::hud: hud: sneak off"));
+        assert!(!g.sneaking);
+        // something to target
+        let mut v = Snapshot { hostiles: Some(0), ..fresh() };
+        v.ap = 80.0;
+        v.max_ap = 85.0;
+        assert!(!v.vats_ready(), "full AP but nothing to target");
+        assert!(apply(&mut v, "2026  INFO nvf_play::compass: compass: 5 actors (2 hostile), 3 map markers (1 found) on the compass, Perception 6, 0 sneaking left off; 2 actors in range"));
+        assert!(v.vats_ready());
+        assert!(apply(&mut v, "2026  INFO nvf_play::compass: compass: 3 actors (0 hostile), 3 map markers (1 found) on the compass, Perception 6, 0 sneaking left off; 1 actors in range"));
+        assert!(!v.vats_ready());
+        assert!(apply(&mut v, "2026  INFO nvf_play::hud_target: hud: enemy health Gecko 0x0010ABCD 80 %"));
+        assert!(v.vats_ready(), "an enemy under the crosshair");
+        assert!(apply(&mut v, "2026  INFO nvf_play::hud_target: hud: enemy health off"));
+        assert!(!v.vats_ready());
+        assert!(!apply(&mut v, "2026  INFO nvf_play::compass: compass: 2 quest target(s) placed, 1 on the compass, 1 held at an end"));
     }
 
     #[test]

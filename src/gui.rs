@@ -2210,8 +2210,9 @@ impl App {
                     let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
                     let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
                     let b = |k: &str| j.get(k).and_then(|v| v.boolean()).unwrap_or(false);
-                    let mut text = format!("\u{25cf} HP {}/{} \u{00b7} AP {}/{} \u{00b7} {} rads \u{00b7} HUD {}",
-                                           n("hp"), n("max_hp"), n("ap"), n("max_ap"), n("rads"), s("hud"));
+                    let bar = |v: &str, m: &str| if j.get(m).is_some() { format!("{}/{}", n(v), n(m)) } else { "full".to_string() };
+                    let mut text = format!("\u{25cf} HP {} \u{00b7} AP {} \u{00b7} {} rads \u{00b7} HUD {}",
+                                           bar("hp", "max_hp"), bar("ap", "max_ap"), n("rads"), s("hud"));
                     if b("in_vats") {
                         text += " \u{00b7} V.A.T.S.";
                     }

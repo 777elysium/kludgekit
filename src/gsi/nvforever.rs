@@ -12,7 +12,7 @@
 //!
 //! ```json
 //! {"hud_color":"Amber","current_hp":152,"max_hp":190,"ap":61,"max_ap":85,"rads":213,
-//!  "in_vats":false,"pipboy_open":false,"sneaking":true,"hidden_status":"Caution",
+//!  "hostiles":2,"enemy_in_sight":false,"in_vats":false,"pipboy_open":false,"sneaking":true,"hidden_status":"Caution",
 //!  "weapon_clip":3,"weapon_max_clip":13,"is_reloading":false,"is_melee_or_unarmed":false,
 //!  "hotkeys":[true,true,false,true,false,false,false,true],
 //!  "level":7,"kills":41,"crits":9,"dead":false}
@@ -117,6 +117,10 @@ pub struct Snapshot {
     pub crits: Option<i64>,
     /// a packet's one-shot "crit"/"kill" flag
     pub struck: bool,
+    /// hostiles on the compass (None: not known; then V goes by AP alone)
+    pub hostiles: Option<i64>,
+    /// the crosshair is on an enemy (its health bar is up)
+    pub enemy_in_sight: bool,
     pub dead: bool,
 }
 
@@ -142,6 +146,8 @@ impl Default for Snapshot {
             kills: None,
             crits: None,
             struck: false,
+            hostiles: None,
+            enemy_in_sight: false,
             dead: false,
         }
     }
@@ -195,6 +201,8 @@ impl Snapshot {
         s.kills = j.get("kills").and_then(|v| v.int());
         s.crits = j.get("crits").and_then(|v| v.int());
         s.struck = flag(j, "crit").unwrap_or(false) || flag(j, "kill").unwrap_or(false);
+        s.hostiles = j.get("hostiles").and_then(|v| v.int());
+        s.enemy_in_sight = flag(j, "enemy_in_sight").unwrap_or(false);
         s.dead = flag(j, "dead").unwrap_or(false) || (s.max_hp > 0.0 && s.hp <= 0.0);
         Some(s)
     }
@@ -208,9 +216,15 @@ impl Snapshot {
         !self.melee && (self.reloading || self.clip == Some(0))
     }
 
-    /// Enough AP for V.A.T.S.
+    /// Something to target: a hostile on the compass or an enemy under the crosshair (when
+    /// that isn't known, assumed).
+    pub fn has_target(&self) -> bool {
+        self.enemy_in_sight || self.hostiles.map(|h| h > 0).unwrap_or(true)
+    }
+
+    /// Enough AP for V.A.T.S., and something to use it on.
     pub fn vats_ready(&self) -> bool {
-        !self.in_vats && self.max_ap > 0.0 && self.ap >= self.max_ap * 0.5
+        !self.in_vats && self.max_ap > 0.0 && self.ap >= self.max_ap * 0.5 && self.has_target()
     }
 }
 
@@ -289,7 +303,7 @@ impl Tracker {
 
 /// What a packet looks like, for the Settings guide.
 pub const EXAMPLE: &str = r#"{"hud_color": "Amber", "current_hp": 152, "max_hp": 190,
- "ap": 61, "max_ap": 85, "rads": 213,
+ "ap": 61, "max_ap": 85, "rads": 213, "hostiles": 2, "enemy_in_sight": false,
  "in_vats": false, "pipboy_open": false,
  "sneaking": true, "hidden_status": "Caution",
  "weapon_clip": 3, "weapon_max_clip": 13,
@@ -337,6 +351,9 @@ mod tests {
         assert!(!sample(&[("weapon_clip", n(0)), ("is_melee_or_unarmed", Json::Bool(true))]).needs_reload());
         assert!(sample(&[]).vats_ready());
         assert!(!sample(&[("ap", n(20))]).vats_ready());
+        assert!(!sample(&[("hostiles", n(0))]).vats_ready(), "nothing to target");
+        assert!(sample(&[("hostiles", n(2))]).vats_ready());
+        assert!(sample(&[("hostiles", n(0)), ("enemy_in_sight", Json::Bool(true))]).vats_ready());
         assert!(sample(&[("current_hp", n(40))]).low_hp());
     }
 

@@ -322,6 +322,7 @@ or your profile), as JSON to any of:
 
 ```json
 {"hud_color": "Amber", "current_hp": 152, "max_hp": 190, "ap": 61, "max_ap": 85, "rads": 213,
+ "hostiles": 2, "enemy_in_sight": false,
  "in_vats": false, "pipboy_open": false, "sneaking": true, "hidden_status": "Caution",
  "weapon_clip": 3, "weapon_max_clip": 13, "is_reloading": false, "is_melee_or_unarmed": false,
  "hotkeys": [true, true, false, true, false, false, false, true],
@@ -331,7 +332,8 @@ or your profile), as JSON to any of:
 Every field is optional except `current_hp`. `hud_color` is `Amber`, `Green`, `Blue`, `White`,
 `"#rrggbb"` or `[r, g, b]`; `hidden_status` is `Hidden`, `Caution` or `Danger`; rads run
 0–1000. A rise in `level`, `kills` or `crits` (or `"crit": true` / `"kill": true` in one
-packet) plays its effect. NVForever's earlier `"game": "nvforever"` messages still work.
+packet) plays its effect. `hostiles` (on the compass) and `enemy_in_sight` decide whether V
+pulses; without them it goes by AP alone. NVForever's earlier `"game": "nvforever"` messages still work.
 
 **The board**, in three layers:
 
@@ -348,8 +350,12 @@ packet) plays its effect. NVForever's earlier `"game": "nvforever"` messages sti
    rising from the space bar when you heal; a Vault-Tec gold-and-blue sweep when you level up;
    a white-gold flash from the middle on a critical or a kill; a slow crimson fade when you die.
 
-From the log alone the stealth, R, hotkey, level and kill effects stay off (the log doesn't
-note them), and the bars move in the game's own steps (37 pips, about 3%).
+The log also gives the magazine (R strobes when it's empty or a shotgun is loading round by
+round), sneaking and how hidden you are, and whether there's anything to target: V only pulses
+with half your AP or more **and** a hostile on the compass or an enemy under the crosshair. The
+board lights as soon as a save is loaded or a new game starts. From the log alone the hotkey,
+level and kill effects stay off (the log doesn't note them), and the bars move in the game's own
+steps (37 pips, about 3%); they show full until the first change is logged.
 
 **Settings → Game data → NVForever** shows what's being read (HP, AP, rads, V.A.T.S., stealth,
 magazine, level, and the source), has a test button for each look, and shows the packet

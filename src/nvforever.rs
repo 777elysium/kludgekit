@@ -72,10 +72,17 @@ fn write_status(s: &Snapshot, via: &str) {
     use crate::json::{self, Json};
     let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut f = vec![("at", json::n(now as i64)), ("source", json::s(via)), ("hud", json::s(&s.hud.label())),
-        ("hp", json::n(s.hp.round() as i64)), ("max_hp", json::n(s.max_hp.round() as i64)),
-        ("ap", json::n(s.ap.round() as i64)), ("max_ap", json::n(s.max_ap.round() as i64)),
         ("rads", json::n(s.rads.round() as i64)), ("in_vats", Json::Bool(s.in_vats)),
         ("pipboy_open", Json::Bool(s.pipboy_open)), ("dead", Json::Bool(s.dead))];
+    // the log's bars start full and unnumbered (1 of 1) until the first change is logged
+    if s.max_hp > 1.0 {
+        f.push(("hp", json::n(s.hp.round() as i64)));
+        f.push(("max_hp", json::n(s.max_hp.round() as i64)));
+    }
+    if s.max_ap > 1.0 {
+        f.push(("ap", json::n(s.ap.round() as i64)));
+        f.push(("max_ap", json::n(s.max_ap.round() as i64)));
+    }
     if s.sneaking {
         f.push(("stealth", json::s(&s.hidden.map(|h| format!("{:?}", h)).unwrap_or_else(|| "sneaking".into()))));
     }
