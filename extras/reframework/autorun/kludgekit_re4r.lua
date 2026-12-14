@@ -205,14 +205,31 @@ local function merc_controller()
     local scene = current_scene()
     local okt, t = pcall(sdk.typeof, "chainsaw.MercenariesModeController")
     if scene == nil or not okt or t == nil then return nil end
-    local found = call(scene, "findComponents(System.Type)", t) or call(scene, "findComponents", t)
-    if found == nil then return nil end
-    local ok, items = pcall(function() return found:get_elements() end)
-    if ok and type(items) == "table" and items[1] ~= nil then
-        merc.controller = items[1]
-        state.found.mercenaries = "MercenariesModeController"
+    -- (as the RE4R Archipelago client searches: by elements, else by count and index)
+    for _, how in ipairs({ "findComponents(System.Type)", "findComponents" }) do
+        local found = call(scene, how, t)
+        local first = nil
+        local ok, items = pcall(function() return found:get_elements() end)
+        if ok and type(items) == "table" and items[1] ~= nil then
+            first = items[1]
+        elseif found ~= nil then
+            local n = tonumber(call(found, "get_Count")) or tonumber(call(found, "get_size")) or tonumber(call(found, "get_Length"))
+            if n and n > 0 then
+                first = call(found, "get_Item", 0) or call(found, "Get", 0)
+                if first == nil then
+                    local oke, e = pcall(function() return found:get_element(0) end)
+                    if oke then first = e end
+                end
+            end
+        end
+        if first ~= nil then
+            merc.controller = first
+            state.found.mercenaries = "MercenariesModeController (" .. how .. ")"
+            return first
+        end
     end
-    return merc.controller
+    state.found.mercenaries = sdk.find_type_definition("chainsaw.MercenariesModeController") and "none in the scene" or "no such type"
+    return nil
 end
 
 local MERC_STAGES = { [0] = "Village", [1] = "Castle", [2] = "Island", [3] = "Docks" }
@@ -354,19 +371,31 @@ local function read_mercenaries(out)
     pcall(dump_merc, c)
 end
 
+-- The player's equipment: the first that says which weapon is in hand (the body's, the head's, or
+-- the head object's by name, DualSense Companion's fallback); else the first found at all.
 local function equipment(context)
-    for _, getter in ipairs({ "get_BodyGameObject", "get_HeadGameObject" }) do
-        local e = component(call(context, getter), "chainsaw.PlayerEquipment")
+    local first, first_how = nil, nil
+    local scene = nil
+    for _, how in ipairs({ "get_BodyGameObject", "get_HeadGameObject", "ch0a0z0_head" }) do
+        local go
+        if how:sub(1, 4) == "get_" then
+            go = call(context, how)
+        else
+            scene = scene or current_scene()
+            go = call(scene, "findGameObject(System.String)", how)
+        end
+        local e = component(go, "chainsaw.PlayerEquipment")
         if e then
-            state.found.equipment = getter
-            return e
+            local id = tonumber(call(e, "get_EquipWeaponID()")) or tonumber(call(e, "get_EquipWeaponID"))
+            if id and id >= 0 then
+                state.found.equipment = how
+                return e
+            end
+            first, first_how = first or e, first_how or how
         end
     end
-    -- by the player's head object's name (DualSense Companion's fallback)
-    local scene = current_scene()
-    local e = component(call(scene, "findGameObject(System.String)", "ch0a0z0_head"), "chainsaw.PlayerEquipment")
-    state.found.equipment = e and "ch0a0z0_head" or false
-    return e
+    state.found.equipment = first_how and (first_how .. " (no weapon id)") or false
+    return first
 end
 
 -- The inventory controller (it knows the equipped weapon's rounds): from the player, else the
@@ -492,14 +521,27 @@ local function read_state()
     local weapon = tonumber(call(gear, "get_EquipWeaponID()")) or tonumber(call(gear, "get_EquipWeaponID"))
     out.weapon_id = weapon
     local controller = inventory_controller()
-    -- a gun, or a weapon this can't tell (then the equipped item says whether it holds rounds)
-    local maybe_gun = is_gun(weapon) or weapon == nil
+    -- The equipped item's rounds. When the weapon id is missing (-1: the Mercenaries' equipment
+    -- may not say), an item counts as a gun once it has held a round (a knife never does).
+    local item = controller and (call(controller, "getEquippedWeapon") or call(controller, "getEquippedWeapon", 0))
+    local ammo = tonumber(call(item, "get_CurrentAmmoCount"))
+    state.found.ammo = ammo ~= nil and "get_CurrentAmmoCount" or (item and "no ammo count" or "no equipped weapon")
+    local key, item_addr = weapon, nil
+    if not (weapon and weapon >= 0) and item then
+        local oka, addr = pcall(item.get_address, item)
+        item_addr = oka and tonumber(addr) or nil
+        key = "item " .. tostring(item_addr)
+    end
+    local known = weapon and weapon >= 0
+    local family = known and math.floor(weapon / 100) or nil
+    local maybe_gun = is_gun(weapon)
+        or (not known and ammo ~= nil and (ammo > 0 or (state.max_seen[key] or 0) > 0))
+    if known and (family == 50 or family == 54) then maybe_gun = false end
     if maybe_gun and controller then
-        local item = call(controller, "getEquippedWeapon") or call(controller, "getEquippedWeapon", 0)
-        local ammo = tonumber(call(item, "get_CurrentAmmoCount"))
-        state.found.ammo = ammo ~= nil and "get_CurrentAmmoCount" or (item and "no ammo count" or "no equipped weapon")
         if ammo then
-            weapon = weapon or -1
+            -- the item's own address stands in for a missing id (so a reload still reads as one)
+            out.weapon_id = known and weapon or item_addr
+            weapon = key
             out.weapon_ammo = ammo
             local cap = tonumber(first_of("magazine", item, { "get_AmmoCapacity", "get_MaxAmmoCount", "getMaxAmmoCount",
                                                               "get_CurrentAmmoCapacity" }))
@@ -510,7 +552,7 @@ local function read_state()
         end
         local reloading = first_of("reloading", equipment(context), { "get_IsReloading", "get_IsReload", "isReloading" })
         out.is_reloading = reloading == true
-    elseif weapon then
+    elseif known then
         out.is_melee = true
     end
     if controller then out.quick_slots = quick_slots(controller) end
