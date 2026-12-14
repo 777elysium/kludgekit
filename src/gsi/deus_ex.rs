@@ -5,7 +5,7 @@
 //! - The KludgeKitGSI UnrealScript package (`extras/deus_ex/`): a JSON line ten times a second as
 //!   a UDP datagram to 127.0.0.1:41976, or a file at `/dev/shm/deusex_gsi.json` (used while it
 //!   keeps changing) from anything else that writes one.
-//! - `DeusEx.log`: KludgeKitGSI's `KKGSI:` lines when it can't open its socket; without the
+//! - The game's log (`DeusEx.log`, or Port Ex Machina's `DXE-Log-LastRun.txt`): KludgeKitGSI's `KKGSI:` lines when it can't open its socket; without the
 //!   package, the log's map loads say a game is running (the board shows the UNATCO base).
 //!
 //! A packet:
@@ -249,9 +249,10 @@ pub fn from_log_line(line: &str) -> Option<Snapshot> {
     Snapshot::from_json(&crate::json::parse(line[i + "KKGSI:".len()..].trim())?)
 }
 
-/// A map load in the log, without the package: the game is running.
+/// A map load in the log, without the package: the game is running. Both the original and
+/// DXEngine log "Bringing Level <map>.MyLevel up for play".
 pub fn is_map_load(line: &str) -> bool {
-    line.contains("LoadMap: ") || line.contains("Browse: ")
+    line.contains("Bringing Level ") || line.contains("LoadMap: ") || line.contains("Browse: ")
 }
 
 /// What a packet looks like, for the Settings guide and samples.
@@ -320,5 +321,8 @@ mod tests {
         assert_eq!(from_log_line(&l).unwrap().bio, 80);
         assert!(from_log_line("ScriptLog: something else").is_none());
         assert!(is_map_load("Log: LoadMap: 01_NYC_UNATCOIsland?Name=JC"));
+        assert!(is_map_load("Bringing Level 01_NYC_UNATCOIsland.MyLevel up for play..."));
+        let dxe = format!("[KludgeKitGSI.KludgeKitGSI.Timer] KKGSI:{}", EXAMPLE.replace('\n', ""));
+        assert_eq!(from_log_line(&dxe).unwrap().head, 100, "DXEngine names the script function first");
     }
 }

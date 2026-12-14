@@ -511,15 +511,19 @@ The third layer is effects:
 
 The game's state comes from KludgeKitGSI, a small UnrealScript package in `extras/deus_ex/`. It
 reads JC's state ten times a second and sends it as JSON to UDP `127.0.0.1:41976`. If it can't
-open the socket, it writes `KKGSI:` lines to `System/DeusEx.log`, which KludgeKit follows while
-`DeusEx.exe` runs. Anything else can also write the same JSON to `/dev/shm/deusex_gsi.json`.
+open the socket, it writes `KKGSI:` lines to the game's log, which KludgeKit follows while the
+game runs. That's `System/DeusEx.log` for the original `DeusEx.exe` (through Proton), or
+`~/.config/DXEngine/DXE-Log-LastRun.txt` for
+[Port Ex Machina](https://github.com/JuggyMcNutty/port-ex-machina), the native Linux port
+(its `DXEngine` runs the same package). Anything else can also write the same JSON to `/dev/shm/deusex_gsi.json`.
 Nothing is read from the game's memory. Without the package, a running game still shows the
 UNATCO base.
 
 The package has to be compiled once with the Deus Ex SDK's `ucc make`. The steps are in
 `extras/deus_ex/README.md`. **Settings → Game data → Deus Ex** (or
 `kludgekit deusex sources [FOLDER]`) copies the sources into the game folder and shows how far
-setup has got. Two lines in `DeusEx.ini` turn it on. The package hasn't been compiled or tried
+setup has got. Setting `DefaultGame=KludgeKitGSI.KKGame` in `DeusEx.ini` turns it on: KKGame is
+the stock single-player game plus the sender (`ServerActors` only start on a multiplayer server). The package hasn't been compiled or tried
 in the game yet, so expect to fix a thing or two on the first build.
 
 `kludgekit deusex preview SCENE [SECONDS]` prints a frame. The scenes are `unatco`, `cloaked`,

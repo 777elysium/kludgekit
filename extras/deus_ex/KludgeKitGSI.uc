@@ -2,26 +2,38 @@
 // KludgeKitGSI: sends JC Denton's state to KludgeKit (keyboard lighting).
 // https://github.com/777elysium/kludgekit  (MIT licence)
 //
-// Spawned on every map by DeusEx.ini's ServerActors (see README.md next to this file). Ten times
-// a second it reads the player and sends one JSON line as a UDP datagram to 127.0.0.1:41976.
+// Spawned on every map by KKGame, the game class DeusEx.ini's DefaultGame names (see README.md
+// next to this file). Ten times a second it reads the player and sends one JSON line as a UDP
+// datagram to 127.0.0.1:41976.
 // It only reads: nothing in the game is changed. If the UDP link can't be opened (no IpDrv), it
 // writes the same line to DeusEx.log instead, prefixed "KKGSI:", only when something changed.
 //=============================================================================
 class KludgeKitGSI extends Actor;
 
 var KludgeKitLink Link;
-var bool bLinkOK;
+// not saved: after a saved game loads, the socket is opened again
+var transient bool bOpened;
+var transient bool bLinkOK;
 var string LastLine;
 var float SinceLog;
 
 function PostBeginPlay()
 {
 	Super.PostBeginPlay();
+	SetTimer(0.1, true);
+}
+
+function OpenLink()
+{
+	bOpened = true;
+	if (Link != None)
+		Link.Destroy();
 	Link = Spawn(class'KludgeKitLink');
 	bLinkOK = (Link != None) && Link.Open();
-	if (!bLinkOK)
+	if (bLinkOK)
+		Log("KKGSI: sending to 127.0.0.1:41976");
+	else
 		Log("KKGSI: no UDP link, writing the state to the log instead");
-	SetTimer(0.1, true);
 }
 
 function DeusExPlayer FindPlayer()
@@ -87,6 +99,8 @@ function Timer()
 	local int I, Augs, Skills, Ammo, Legs;
 	local bool bCloak, bMenu, bMelee, bReload, bDead;
 
+	if (!bOpened)
+		OpenLink();
 	Player = FindPlayer();
 	if (Player == None)
 		return;

@@ -2289,7 +2289,7 @@ impl App {
                 crimson on an empty clip or a reload. A crimson bleed when hit, a heartbeat on the edges while your head or \
                 torso is under a quarter, the bottom row red for crippled legs, a toxic drift when poisoned or gassed, an \
                 emerald heal wash, a cyan surge when you recharge, a gold-cyan sweep on a skill upgrade and a crimson fade \
-                on death. Without the package, a running game still shows the UNATCO base.");
+                on death. Without the package, a running game (DeusEx.exe or Port Ex Machina) still shows the UNATCO base.");
             match kludgekit::deus_ex::read_status() {
                 Some((j, age)) if age < 3 && j.get("head").is_some() => {
                     let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
@@ -2393,19 +2393,23 @@ impl App {
                     let step = match kludgekit::deus_ex::setup(g) {
                         kludgekit::deus_ex::Setup::NoSources => "not set up",
                         kludgekit::deus_ex::Setup::NotCompiled => "sources copied, not compiled yet",
-                        kludgekit::deus_ex::Setup::NotTurnedOn => "compiled, not turned on in DeusEx.ini",
+                        kludgekit::deus_ex::Setup::NotTurnedOn => "compiled; DefaultGame in DeusEx.ini not set yet",
                         kludgekit::deus_ex::Setup::Ready => "compiled and turned on",
                     };
                     ui.label(RichText::new(format!("KludgeKitGSI: {}", step)).small());
                 }
             });
             egui::CollapsingHeader::new(RichText::new("Setup and the data KludgeKit reads").small()).id_salt("deusex-guide").show(ui, |ui| {
-                help(ui, "1. Install the Deus Ex SDK (or the Community Update's editing pack). 2. Copy the sources with the \
-                    button above. 3. In System/DeusEx.ini under [Editor.EditorEngine] add EditPackages=KludgeKitGSI, then run \
-                    ucc make in the System folder (through Wine or Proton). 4. Under [DeusEx.DeusExGameEngine] add the two \
-                    lines below. The package hasn't been tested in the game yet; tell me what the log says if it fails.");
-                ui.label(RichText::new("ServerPackages=KludgeKitGSI\nServerActors=KludgeKitGSI.KludgeKitGSI").monospace().small());
-                help(ui, "It sends JSON to the address below, or writes it to DeusEx.log as KKGSI: lines when it can't open \
+                help(ui, "Works with the original DeusEx.exe and with Port Ex Machina (DXEngine), the native Linux port. \
+                    1. Install the Deus Ex SDK (or the Community Update's editing pack); its ucc.exe compiles the package \
+                    for either. 2. Copy the sources with the button above. 3. In System/DeusEx.ini under \
+                    [Editor.EditorEngine] add EditPackages=KludgeKitGSI, then run ucc make in the System folder (through \
+                    Wine or Proton). 4. Under [Engine.Engine] change DefaultGame to the line below (it was \
+                    DeusEx.DeusExGameInfo; put that back to turn it off, and keep KludgeKitGSI.u while you have saves made \
+                    with it). The package hasn't been tested in the game yet; tell me what the log says if it fails.");
+                ui.label(RichText::new("DefaultGame=KludgeKitGSI.KKGame").monospace().small());
+                help(ui, "It sends JSON to the address below, or writes it to the game's log (DeusEx.log, or Port Ex \
+                    Machina's ~/.config/DXEngine/DXE-Log-LastRun.txt) as KKGSI: lines when it can't open \
                     a socket. Anything else may also send packets or write the file; when they stop for two seconds the \
                     board goes back to your profile.");
                 ui.label(RichText::new(format!("UDP datagrams to 127.0.0.1:{}\nthe file {} (rewritten as it changes)",

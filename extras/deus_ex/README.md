@@ -8,15 +8,20 @@ over UDP. It only reads; nothing in the game changes. If the game's network pack
 can't open the socket, it writes the same line to `DeusEx.log` instead (prefixed `KKGSI:`,
 only when something changed), and KludgeKit follows the log.
 
-These two `.uc` files are source: they need compiling once with the Deus Ex SDK's `UCC`. They
+It works with the original game (`DeusEx.exe`, natively on Windows or through Proton) and with
+[Port Ex Machina](https://github.com/JuggyMcNutty/port-ex-machina), the native Linux port
+(DXEngine): DXEngine runs the game's UnrealScript packages, this one included, and has the
+original's `UdpLink`.
+
+These three `.uc` files are source: they need compiling once with the Deus Ex SDK's `UCC`. They
 haven't been compiled or tried in the game yet, so the first build may need a fix or two.
 
 ## Build
 
 1. Install the Deus Ex SDK (the official "Deus Ex SDK v1112f", or the Editing Pack in the
    Deus Ex Community Update) into the game folder.
-2. Make `<Deus Ex>/KludgeKitGSI/Classes/` and copy `KludgeKitGSI.uc` and `KludgeKitLink.uc`
-   into it.
+2. Make `<Deus Ex>/KludgeKitGSI/Classes/` and copy the three `.uc` files into it (KludgeKit's
+   Settings → Game data → Deus Ex → Copy UnrealScript sources does this).
 3. In `<Deus Ex>/System/DeusEx.ini`, section `[Editor.EditorEngine]`, add after the other
    `EditPackages=` lines:
 
@@ -24,21 +29,33 @@ haven't been compiled or tried in the game yet, so the first build may need a fi
    EditPackages=KludgeKitGSI
    ```
 
-4. In `<Deus Ex>/System`, run `ucc make` (on Linux through Proton or Wine:
+4. In `<Deus Ex>/System`, run `ucc make` (on Linux through Wine or Proton:
    `wine ucc.exe make` with the game's prefix). It writes `System/KludgeKitGSI.u`. Delete an
-   older `KludgeKitGSI.u` first when rebuilding.
+   older `KludgeKitGSI.u` first when rebuilding. DXEngine has no script compiler, so this step
+   needs the original `ucc.exe` even if you play on Port Ex Machina; the `.u` it makes is the
+   same for both.
 
 ## Turn it on
 
-In `<Deus Ex>/System/DeusEx.ini`, section `[DeusEx.DeusExGameEngine]`, add:
+In `<Deus Ex>/System/DeusEx.ini`, section `[Engine.Engine]`, change the `DefaultGame=` line to:
 
 ```ini
-ServerPackages=KludgeKitGSI
-ServerActors=KludgeKitGSI.KludgeKitGSI
+DefaultGame=KludgeKitGSI.KKGame
 ```
 
-The game then starts the sender on every map, single player included. To turn it off, remove
-the two lines (or put a `;` before them).
+(It was `DefaultGame=DeusEx.DeusExGameInfo`.) KKGame is Deus Ex's own single-player game with
+one addition: it starts the sender when a map begins. A `ServerActors=` line wouldn't do,
+because the engine only starts those on a multiplayer server.
+
+Things to know:
+
+- Start a new game, or load a save, after the change. Maps already in a save keep the game
+  class they were saved with, so on an old save the sender starts on the next new map.
+- Saves made with it name `KludgeKitGSI.KKGame`, so keep `KludgeKitGSI.u` in `System` while
+  you have them. To turn the sender off, put `DefaultGame=DeusEx.DeusExGameInfo` back.
+- A mod that sets its own `DefaultGame` (or a map that names its own game) won't start it.
+- The log says `KKGSI: sending to 127.0.0.1:41976` when it starts: `System/DeusEx.log` for the
+  original, `~/.config/DXEngine/DXE-Log-LastRun.txt` for Port Ex Machina.
 
 ## What it sends
 

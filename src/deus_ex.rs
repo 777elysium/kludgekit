@@ -1,8 +1,12 @@
 //! Deus Ex (2000) in the helper: listens for KludgeKitGSI's packets (UDP 127.0.0.1:41976, or the
-//! file `/dev/shm/deusex_gsi.json` while it keeps changing), follows `System/DeusEx.log` while the
-//! game runs (KludgeKitGSI's `KKGSI:` lines when it couldn't open its socket; without the package,
-//! a loaded map still lights the UNATCO base), and draws them with `profiles::deus_ex`. Packets
-//! win over the log. Nothing is read from the game's memory.
+//! file `/dev/shm/deusex_gsi.json` while it keeps changing), follows the game's log while it runs
+//! (KludgeKitGSI's `KKGSI:` lines when it couldn't open its socket; without the package, a loaded
+//! map still lights the UNATCO base), and draws them with `profiles::deus_ex`. Packets win over the
+//! log. Nothing is read from the game's memory.
+//!
+//! The game runs as the original `DeusEx.exe` (its log `System/DeusEx.log`) or on Port Ex
+//! Machina's native engine, `DXEngine` (its log `DXE-Log-LastRun.txt` in `~/.config/DXEngine`, or
+//! the folder its `--userdir=` names).
 
 use crate::gsi::deus_ex::{self, Snapshot, Tracker, STALE};
 use crate::overlay::Entry;
@@ -12,7 +16,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const SOURCE: &str = "Deus Ex";
-const PROGRAM: &str = "deusex.exe";
+/// The original game's program, and Port Ex Machina's engine.
+const PROGRAMS: [&str; 2] = ["deusex.exe", "dxengine"];
 const DIRS: [&str; 2] = ["Deus Ex", "Deus Ex GOTY"];
 
 struct Hub {
@@ -66,9 +71,10 @@ pub fn log_path(game: &Path) -> PathBuf {
     game.join("System/DeusEx.log")
 }
 
-const SOURCES: [(&str, &str); 2] = [
+const SOURCES: [(&str, &str); 3] = [
     ("KludgeKitGSI.uc", include_str!("../extras/deus_ex/KludgeKitGSI.uc")),
     ("KludgeKitLink.uc", include_str!("../extras/deus_ex/KludgeKitLink.uc")),
+    ("KKGame.uc", include_str!("../extras/deus_ex/KKGame.uc")),
 ];
 
 /// Copies the UnrealScript sources into `<game>/KludgeKitGSI/Classes` (to compile with UCC).
@@ -92,7 +98,7 @@ pub enum Setup {
 
 pub fn setup(game: &Path) -> Setup {
     let ini = std::fs::read_to_string(game.join("System/DeusEx.ini")).unwrap_or_default().to_lowercase();
-    let on = ini.lines().any(|l| l.trim().replace(' ', "") == "serveractors=kludgekitgsi.kludgekitgsi");
+    let on = ini.lines().any(|l| l.trim().replace(' ', "") == "defaultgame=kludgekitgsi.kkgame");
     if !game.join("System/KludgeKitGSI.u").is_file() {
         if game.join("KludgeKitGSI/Classes/KludgeKitGSI.uc").is_file() { Setup::NotCompiled } else { Setup::NoSources }
     } else if on {
@@ -175,22 +181,57 @@ impl LogState {
     }
 }
 
-/// Runs in the helper: waits for DeusEx.exe, then follows its log until it closes.
+/// DXEngine's own folder: `--userdir=` on its command line, else `$XDG_CONFIG_HOME/DXEngine` or
+/// `~/.config/DXEngine`.
+fn dxengine_userdir(args: &[String]) -> Option<PathBuf> {
+    if let Some(dir) = args.iter().find_map(|a| a.strip_prefix("--userdir=")) {
+        return Some(PathBuf::from(dir));
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(config.join("DXEngine"))
+}
+
+fn args_of(pid: i32) -> Vec<String> {
+    std::fs::read(format!("/proc/{}/cmdline", pid)).map(|c| {
+        c.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+    }).unwrap_or_default()
+}
+
+/// The running game's log: (pid, log, which engine).
+fn running() -> Option<(i32, Option<PathBuf>, &'static str)> {
+    for program in PROGRAMS {
+        let Some((pid, _)) = crate::procmem::find(program).into_iter().next() else { continue };
+        if program == "dxengine" {
+            let log = dxengine_userdir(&args_of(pid)).map(|d| d.join("DXE-Log-LastRun.txt"));
+            return Some((pid, log, "Port Ex Machina"));
+        }
+        // Proton starts it in its System folder; else the folder chosen in Settings, or Steam's
+        let cwd = std::fs::read_link(format!("/proc/{}/cwd", pid)).ok().map(|d| d.join("DeusEx.log"));
+        let chosen = crate::store::Store::load().settings.deus_ex_dir;
+        let log = cwd.filter(|p| p.is_file()).or_else(|| game_dir(&chosen).map(|g| log_path(&g)));
+        return Some((pid, log, "DeusEx.exe"));
+    }
+    None
+}
+
+/// Runs in the helper: waits for the game (DeusEx.exe or DXEngine), then follows its log until it
+/// closes.
 pub fn watch_log_in_helper() {
     let mut said = None;
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let Some((pid, _)) = crate::procmem::find(PROGRAM).into_iter().next() else { continue };
-        let chosen = crate::store::Store::load().settings.deus_ex_dir;
-        let Some(log) = game_dir(&chosen).map(|g| log_path(&g)).filter(|p| p.is_file()) else {
+        let Some((pid, log, engine)) = running() else { continue };
+        let Some(log) = log.filter(|p| p.is_file()) else {
             if said != Some(pid) {
-                status(&format!("Deus Ex is running (pid {}), but its DeusEx.log wasn't found: choose the game folder in Settings", pid));
+                status(&format!("Deus Ex is running ({}, pid {}), but its log wasn't found{}", engine, pid,
+                    if engine == "DeusEx.exe" { ": choose the game folder in Settings" } else { "" }));
                 said = Some(pid);
             }
             continue;
         };
         said = None;
-        status(&format!("following {}", log.display()));
+        status(&format!("following {} ({})", log.display(), engine));
         follow(&log, pid);
         status("the game closed");
     }
@@ -313,6 +354,12 @@ mod tests {
     }
 
     #[test]
+    fn dxengine_log_folder() {
+        assert_eq!(dxengine_userdir(&["DXEngine".into(), "--userdir=/games/dx".into()]), Some(PathBuf::from("/games/dx")));
+        assert!(dxengine_userdir(&["DXEngine".into()]).unwrap().ends_with("DXEngine"));
+    }
+
+    #[test]
     fn setup_steps() {
         let game = std::env::temp_dir().join(format!("kk-deusex-{}", std::process::id()));
         std::fs::create_dir_all(game.join("System")).unwrap();
@@ -321,7 +368,7 @@ mod tests {
         assert_eq!(setup(&game), Setup::NotCompiled);
         std::fs::write(game.join("System/KludgeKitGSI.u"), b"").unwrap();
         assert_eq!(setup(&game), Setup::NotTurnedOn);
-        std::fs::write(game.join("System/DeusEx.ini"), "[DeusEx.DeusExGameEngine]\r\nServerActors=KludgeKitGSI.KludgeKitGSI\r\n").unwrap();
+        std::fs::write(game.join("System/DeusEx.ini"), "[Engine.Engine]\r\nDefaultGame=KludgeKitGSI.KKGame\r\n").unwrap();
         assert_eq!(setup(&game), Setup::Ready);
         let _ = std::fs::remove_dir_all(&game);
     }

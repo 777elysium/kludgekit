@@ -489,7 +489,7 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
                     Some(g) => match crate::deus_ex::install_sources(&g) {
                         Ok(p) => {
                             println!("copied the UnrealScript sources to {}", p.display());
-                            println!("next: EditPackages=KludgeKitGSI in DeusEx.ini, ucc make, then ServerPackages/ServerActors (see extras/deus_ex/README.md)");
+                            println!("next: EditPackages=KludgeKitGSI in DeusEx.ini, ucc make, then DefaultGame=KludgeKitGSI.KKGame under [Engine.Engine] (see extras/deus_ex/README.md)");
                             0
                         }
                         Err(e) => fail(e.to_string()),
