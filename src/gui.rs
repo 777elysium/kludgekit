@@ -123,6 +123,8 @@ struct App {
     sts_test_char: usize,
     /// Resident Evil 4 Remake: a folder chooser that's open (its answer comes here).
     re4r_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    /// Resident Evil Requiem: the same.
+    re9_pick: Option<std::sync::mpsc::Receiver<Option<String>>>,
     sts_test_stance: usize,
     /// RK keyboards plugged in: (vid, pid, writable), re-read every 2 seconds.
     detected: Vec<(u16, u16, bool)>,
@@ -223,6 +225,7 @@ impl App {
             soh_test_tunic: 0,
             sts_test_char: 0,
             re4r_pick: None,
+            re9_pick: None,
             sts_test_stance: 0,
             detected: Vec::new(),
             detected_at: std::time::Instant::now() - Duration::from_secs(10),
@@ -2353,26 +2356,7 @@ impl App {
                     self.save();
                 }
                 if ui.add_enabled(self.re4r_pick.is_none(), egui::Button::new("Choose\u{2026}")).clicked() {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let tries: [(&str, &[&str]); 2] = [("kdialog", &["--getexistingdirectory", "~", "--title", "Resident Evil 4's folder"]),
-                                                           ("zenity", &["--file-selection", "--directory", "--title=Resident Evil 4's folder"])];
-                        let mut answer = None;
-                        for (prog, args) in tries {
-                            if let Ok(out) = std::process::Command::new(prog).args(args).output() {
-                                let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                                answer = Some(if out.status.success() { dir } else { String::new() });
-                                break;
-                            }
-                        }
-                        let _ = tx.send(match answer {
-                            Some(d) if d.is_empty() => return, // cancelled
-                            other => other,
-                        });
-                        ctx.request_repaint();
-                    });
-                    self.re4r_pick = Some(rx);
+                    self.re4r_pick = Some(choose_folder(ui.ctx(), "Resident Evil 4's folder"));
                 }
             });
             ui.horizontal(|ui| {
@@ -2431,6 +2415,99 @@ impl App {
                     keys stay off.");
                 ui.label(RichText::new(kludgekit::gsi::re4r::EXAMPLE).monospace().small());
             });
+        });
+
+        egui::CollapsingHeader::new("Resident Evil Requiem").id_salt("game-re9").show(ui, |ui| {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // the live readout
+            help(ui, "Through a small REFramework script KludgeKit installs into the game, as for the RE4 remake. Grace's \
+                cold blue-teal, breathing faster as her health drops, or Leon's warm amber-steel; WASD white, R crimson on \
+                an empty magazine, amber when low, green after a reload; the health border, a crimson flash when hit, a \
+                green wash when you heal, the crimson fade when you die. Cutscenes, menus and the pause dim the board.");
+            match kludgekit::re4r::read_status_of(&kludgekit::re4r::RE9) {
+                Some((j, age)) if age < 4 && j.get("in_game").and_then(|v| v.boolean()).unwrap_or(false) => {
+                    let n = |k: &str| j.get(k).and_then(|v| v.int()).unwrap_or(0);
+                    let s = |k: &str| j.get(k).and_then(|v| v.str()).unwrap_or("").to_string();
+                    let who = match s("who").as_str() { "Other" => "Playing".to_string(), w => w.to_string() };
+                    let mut text = format!("\u{25cf} {} \u{00b7} HP {}/{} ({})", who, n("hp"), n("max_hp"), s("health"));
+                    if j.get("ammo").is_some() {
+                        text += &format!(" \u{00b7} ammo {}", s("ammo"));
+                    }
+                    if j.get("paused").and_then(|v| v.boolean()).unwrap_or(false) {
+                        text += " \u{00b7} paused / cutscene";
+                    }
+                    ui.label(RichText::new(text).small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                Some((_, age)) if age < 4 => {
+                    ui.label(RichText::new("\u{25cf} Connected \u{2014} on the title screen").small().color(Color32::from_rgb(74, 222, 128)));
+                }
+                _ => status_line(ui, last("re9.log", "Not seen yet")),
+            }
+            if let Some(rx) = &self.re9_pick {
+                if let Ok(answer) = rx.try_recv() {
+                    self.re9_pick = None;
+                    match answer {
+                        Some(dir) => {
+                            self.store.settings.re9_dir = dir;
+                            self.save();
+                        }
+                        None => self.say("No folder chooser found (kdialog or zenity); type the game's folder instead.", true),
+                    }
+                }
+            }
+            let game = &kludgekit::gsi::re4r::RE9;
+            let found = game.game_dir(&self.store.settings.re9_dir);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Game folder:").small());
+                let hint = game.game_dir("").map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "\u{2026}/steamapps/common/RESIDENT EVIL REQUIEM BIOHAZARD REQUIEM".into());
+                let r = ui.add(egui::TextEdit::singleline(&mut self.store.settings.re9_dir).desired_width(300.0).hint_text(hint));
+                if r.lost_focus() {
+                    self.save();
+                }
+                if ui.add_enabled(self.re9_pick.is_none(), egui::Button::new("Choose\u{2026}")).clicked() {
+                    self.re9_pick = Some(choose_folder(ui.ctx(), "Resident Evil Requiem's folder"));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(found.is_some(), egui::Button::new("Install Lua script"))
+                    .on_hover_text("Copies kludgekit_re9.lua into the game's reframework/autorun folder").clicked()
+                {
+                    match game.install_script(found.as_ref().unwrap()) {
+                        Ok(kludgekit::gsi::re4r::Install::Done(p)) => self.say(format!("Installed {}. Start the game; the keys light once you're in control.", p.display()), false),
+                        Ok(kludgekit::gsi::re4r::Install::NeedsReframework(p)) => self.say(format!("Installed {}, but REFramework isn't in the game folder yet: put its dinput8.dll there, and add the Steam launch option WINEDLLOVERRIDES=\"dinput8.dll=n,b\" %command%", p.display()), true),
+                        Err(e) => self.say(format!("Couldn't install the script: {}", e), true),
+                    }
+                }
+                let text = match &found {
+                    Some(p) if p.join("dinput8.dll").exists() => format!("REFramework found in {}", p.display()),
+                    Some(p) => format!("{} (REFramework not installed yet)", p.display()),
+                    None => "Game folder not found; choose it above".to_string(),
+                };
+                ui.label(RichText::new(text).small().color(Color32::GRAY));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Test:").small());
+                for scene in kludgekit::profiles::re4r::SCENES_RE9 {
+                    let (label, secs) = match scene {
+                        "grace" => ("Grace", 3.0),
+                        "leon" => ("Leon", 3.0),
+                        "caution" => ("Caution", 3.0),
+                        "danger" => ("Danger", 3.0),
+                        "empty-mag" => ("Empty magazine", 3.0),
+                        "reload" => ("Reload", 1.5),
+                        "damage" => ("Damage", 1.5),
+                        "heal" => ("Heal", 2.0),
+                        _ => ("Death", 4.0),
+                    };
+                    if ui.small_button(label).clicked() {
+                        kludgekit::profiles::play_test("Resident Evil Requiem test", kludgekit::profiles::re4r::preview_re9, scene.to_string(), secs);
+                    }
+                }
+            });
+            help(ui, "The script reads health and death, the loaded magazine, the pause, scene changes and cutscenes. Who's \
+                playing is a guess until it's seen working: REFramework's menu (Insert) \u{2192} Script Generated UI \u{2192} \
+                KludgeKit shows what it found, and reframework/data/kludgekit_re9_fields.txt lists the names to put it \
+                right.");
         });
 
         egui::CollapsingHeader::new("Resident Evil 4 (2005)").id_salt("game-re4").show(ui, |ui| {
@@ -2636,3 +2713,31 @@ fn run_window(listener: Option<std::net::TcpListener>) -> i32 {
     }
 }
 
+
+/// A folder chooser (kdialog, else zenity) on its own thread: the answer comes through the
+/// receiver (None: no chooser found; a cancelled choice sends nothing).
+fn choose_folder(ctx: &egui::Context, title: &str) -> std::sync::mpsc::Receiver<Option<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    let title = title.to_string();
+    std::thread::spawn(move || {
+        let tries: [(&str, Vec<String>); 2] = [
+            ("kdialog", vec!["--getexistingdirectory".into(), "~".into(), "--title".into(), title.clone()]),
+            ("zenity", vec!["--file-selection".into(), "--directory".into(), format!("--title={}", title)]),
+        ];
+        let mut answer = None;
+        for (prog, args) in tries {
+            if let Ok(out) = std::process::Command::new(prog).args(&args).output() {
+                let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                answer = Some(if out.status.success() { dir } else { String::new() });
+                break;
+            }
+        }
+        let _ = tx.send(match answer {
+            Some(d) if d.is_empty() => return, // cancelled
+            other => other,
+        });
+        ctx.request_repaint();
+    });
+    rx
+}

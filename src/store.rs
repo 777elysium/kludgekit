@@ -671,6 +671,8 @@ pub struct Settings {
     pub gsi_port: u16,
     /// Resident Evil 4 (2023)'s folder; empty: found in the Steam libraries.
     pub re4r_dir: String,
+    /// Resident Evil Requiem's folder; empty: found in the Steam libraries.
+    pub re9_dir: String,
 }
 
 
@@ -686,7 +688,7 @@ impl Default for Settings {
                    net_bind: crate::netlight::BIND.into(), ddp_port: crate::netlight::DDP_PORT,
                    e131_port: crate::netlight::E131_PORT, e131_universe: 1, game_data: true,
                    soh_path: String::new(), gsi_cs2: true, gsi_port: crate::gsi::DEFAULT_PORT,
-                   re4r_dir: String::new() }
+                   re4r_dir: String::new(), re9_dir: String::new() }
     }
 }
 
@@ -733,6 +735,7 @@ impl Store {
             settings.game_data = j.get("game_data").and_then(|v| v.boolean()).unwrap_or(true);
             settings.soh_path = j.get("soh_path").and_then(|v| v.str()).unwrap_or("").to_string();
             settings.re4r_dir = j.get("re4r_dir").and_then(|v| v.str()).unwrap_or("").to_string();
+            settings.re9_dir = j.get("re9_dir").and_then(|v| v.str()).unwrap_or("").to_string();
             settings.gsi_cs2 = j.get("gsi_cs2").and_then(|v| v.boolean()).unwrap_or(true);
             // 34210 was briefly the default in a test build; the port stays 47664
             settings.gsi_port = j.get("gsi_port").and_then(|v| v.int()).filter(|p| (1024..=65535).contains(p) && *p != 34210)
@@ -838,6 +841,7 @@ impl Store {
             ("gsi_cs2", Json::Bool(s.gsi_cs2)),
             ("gsi_port", json::n(s.gsi_port as i64)),
             ("re4r_dir", json::s(&s.re4r_dir)),
+            ("re9_dir", json::s(&s.re9_dir)),
             ("network", json::obj(vec![("bind", json::s(&s.net_bind)), ("ddp_port", json::n(s.ddp_port as i64)),
                                        ("e131_port", json::n(s.e131_port as i64)), ("universe", json::n(s.e131_universe as i64))])),
         ]);

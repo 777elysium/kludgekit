@@ -1,6 +1,7 @@
-//! Resident Evil 4 (2023) in the helper: finds the game folder (Settings, else the Steam
-//! libraries), follows `reframework/data/kludgekit_re4r.json` while the KludgeKit script keeps it
-//! fresh, and draws it with `profiles::re4r`. Only reads a file the game's script writes.
+//! Resident Evil 4 (2023) and Resident Evil Requiem in the helper: finds each game's folder
+//! (Settings, else the Steam libraries), follows the file its KludgeKit script keeps fresh in
+//! `reframework/data/`, and draws it with `profiles::re4r`. Only reads a file the game's script
+//! writes.
 
 use crate::gsi::re4r::{self, Tracker};
 use crate::overlay::Entry;
@@ -10,29 +11,57 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const SOURCE: &str = "Resident Evil 4 Remake";
 
-fn status(msg: &str) {
-    eprintln!("kludgekit re4r: {}", msg);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::store::config_dir().join("re4r.log")) {
+/// One game the helper follows this way.
+pub struct Watched {
+    pub game: &'static re4r::RefGame,
+    pub source: &'static str,
+    /// the helper's notes (in the config folder)
+    pub log: &'static str,
+    /// the live readout for Settings (in the config folder)
+    pub status: &'static str,
+    /// the folder chosen in Settings
+    pub chosen: fn(&crate::store::Settings) -> String,
+}
+
+pub const RE4: Watched = Watched {
+    game: &re4r::RE4_REMAKE,
+    source: SOURCE,
+    log: "re4r.log",
+    status: "re4r_status.json",
+    chosen: |s| s.re4r_dir.clone(),
+};
+
+pub const RE9: Watched = Watched {
+    game: &re4r::RE9,
+    source: "Resident Evil Requiem",
+    log: "re9.log",
+    status: "re9_status.json",
+    chosen: |s| s.re9_dir.clone(),
+};
+
+fn status(w: &Watched, msg: &str) {
+    eprintln!("kludgekit {}: {}", w.game.name, msg);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::store::config_dir().join(w.log)) {
         let _ = writeln!(f, "{}", msg);
     }
 }
 
-fn chosen_dir() -> String {
-    crate::store::Store::load().settings.re4r_dir
-}
-
 pub fn status_path() -> PathBuf {
-    crate::store::config_dir().join("re4r_status.json")
+    crate::store::config_dir().join(RE4.status)
 }
 
 pub fn read_status() -> Option<(crate::json::Json, u64)> {
-    let j = crate::json::parse(&std::fs::read_to_string(status_path()).ok()?)?;
+    read_status_of(&RE4)
+}
+
+pub fn read_status_of(w: &Watched) -> Option<(crate::json::Json, u64)> {
+    let j = crate::json::parse(&std::fs::read_to_string(crate::store::config_dir().join(w.status)).ok()?)?;
     let at = j.get("at")?.int()? as u64;
     let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Some((j, now.saturating_sub(at)))
 }
 
-fn write_status(s: &re4r::Snapshot) {
+fn write_status(w: &Watched, s: &re4r::Snapshot) {
     use crate::json::{self, Json};
     let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut f = vec![("at", json::n(now as i64)), ("in_game", Json::Bool(s.in_game)), ("hp", json::n(s.hp)),
@@ -65,30 +94,40 @@ fn write_status(s: &re4r::Snapshot) {
             f.push(("mayhem_on", Json::Bool(true)));
         }
     }
-    let _ = std::fs::write(status_path(), json::obj(f).to_string());
+    let _ = std::fs::write(crate::store::config_dir().join(w.status), json::obj(f).to_string());
 }
 
-/// The helper's watcher.
+/// The helper's watcher for the remake.
 pub fn watch_in_helper() {
+    watch(&RE4)
+}
+
+/// The helper's watcher for Resident Evil Requiem.
+pub fn watch_re9_in_helper() {
+    watch(&RE9)
+}
+
+fn watch(w: &'static Watched) {
     let mut said: Option<PathBuf> = None;
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let Some(game) = re4r::game_dir(&chosen_dir()) else { continue };
-        let file = re4r::state_file(&game);
+        let chosen = (w.chosen)(&crate::store::Store::load().settings);
+        let Some(game) = w.game.game_dir(&chosen) else { continue };
+        let file = w.game.state_file(&game);
         if re4r::read_fresh(&file).is_none() {
             continue;
         }
         if said.as_ref() != Some(&file) {
-            status(&format!("following {}", file.display()));
+            status(w, &format!("following {}", file.display()));
             said = Some(file.clone());
         }
-        follow(&file);
-        status("the game stopped writing (closed?)");
+        follow(w, &file);
+        status(w, "the game stopped writing (closed?)");
     }
 }
 
-fn follow(file: &std::path::Path) {
-    let sender = crate::overlay::Sender::new(SOURCE);
+fn follow(w: &Watched, file: &std::path::Path) {
+    let sender = crate::overlay::Sender::new(w.source);
     let mut tr = Tracker::default();
     let start = Instant::now();
     let mut seen: Option<SystemTime> = None;
@@ -99,7 +138,7 @@ fn follow(file: &std::path::Path) {
         if modified.is_some() && modified != seen {
             seen = modified;
             if let Some(s) = re4r::read_fresh(file) {
-                write_status(&s);
+                write_status(w, &s);
                 tr.update(s, now);
             }
         }

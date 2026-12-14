@@ -20,7 +20,10 @@
 //! light - and =; switched on, the board burns in your character's colour round a white-hot gauge
 //! draining along the number row, starting with a burst from the middle.
 //!
-//! Both games use it: `crate::re4r` (the 2023 remake, through its REFramework script) and
+//! Resident Evil Requiem: Grace's cold blue-teal, breathing slowly (faster as her health drops),
+//! or Leon's warm amber-steel; the same keys, border and events.
+//!
+//! The games that use it: `crate::re4r` (the 2023 remake, through its REFramework script) and
 //! `crate::re4` (the 2005 game).
 //! 3. Events over (x, y, t): the health border (a faint green edge when Fine, amber on Caution, a
 //!    slow pulsing crimson bleed in Danger); a sharp crimson edge flash when hit; a green-herb
@@ -54,6 +57,7 @@ pub fn who_colour(w: Who) -> [u8; 3] {
         Who::Krauser => [150, 140, 40],
         Who::Hunk => [120, 140, 130],
         Who::Wesker => [255, 200, 40],
+        Who::Grace => [90, 180, 220],
     }
 }
 const CRIMSON: [u8; 3] = [210, 0, 20];
@@ -75,8 +79,26 @@ fn edge(k: &Spot) -> f32 {
     ((k.x - 0.5).abs() * 2.0).max((k.y - 0.5).abs() * 2.0)
 }
 
+/// Resident Evil Requiem's mood: Grace's or Leon's.
+fn requiem_base(s: &Snapshot, k: &Spot, t: f32) -> [u8; 3] {
+    let fear = match s.health {
+        Health::Fine => 0.5,
+        Health::Caution => 0.9,
+        Health::Danger => 1.4,
+    };
+    let breath = 0.5 + 0.5 * (t * fear * 1.6).sin();
+    let c = match s.who {
+        Who::Leon => mix([150, 100, 50], [90, 100, 110], 0.3 + 0.3 * (t * 0.4 + k.x * 3.0).sin().abs()),
+        _ => mix([20, 70, 110], [70, 160, 190], 0.35 + 0.4 * breath * (1.0 - k.y * 0.5)),
+    };
+    scale(c, if s.paused { LEVEL * 0.4 } else { LEVEL * (0.85 + 0.15 * breath) })
+}
+
 /// Layer 1.
 fn base(s: &Snapshot, k: &Spot, t: f32) -> [u8; 3] {
+    if s.requiem {
+        return requiem_base(s, k, t);
+    }
     if s.merchant {
         // "What're ya buyin'?": violet, with a fire flickering up from the bottom rows
         let f = (t * 9.0) as u32;
@@ -163,7 +185,8 @@ fn key_state(s: &Snapshot, k: &Spot, t: f32) -> Option<[u8; 3]> {
     if WASD.contains(&k.id) {
         return Some([235, 235, 235]);
     }
-    if (s.who != Who::Leon || s.mercenaries) && (k.id == "Esc" || k.id == "Backspace") {
+    let known = !(s.requiem && s.who == Who::Other);
+    if known && (s.who != Who::Leon || s.mercenaries) && (k.id == "Esc" || k.id == "Backspace") {
         return Some(who_colour(s.who));
     }
     if k.id == "R" {
@@ -291,6 +314,42 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
 pub const SCENES: [&str; 19] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "empty-mag",
                                 "knife-broken", "damage", "heal", "parry", "death", "mercs-docks", "mercs-last-seconds",
                                 "mercs-time-bonus", "mercs-combo", "mercs-mayhem-ready", "mercs-mayhem"];
+
+/// Resident Evil Requiem's looks.
+pub const SCENES_RE9: [&str; 9] = ["grace", "leon", "caution", "danger", "empty-mag", "reload", "damage", "heal", "death"];
+
+/// Previews for Resident Evil Requiem.
+pub fn preview_re9(scene: &str, at: f32) -> Option<Vec<Entry>> {
+    use crate::gsi::re4r::sample;
+    use crate::json::{n, s, Json};
+    let req = |c: &[(&str, Json)]| {
+        let mut v: Vec<(&str, Json)> = vec![("game", s("re9")), ("character", s(if scene == "leon" { "Leon" } else { "Grace" })),
+            ("quick_slots", Json::Null), ("knife_durability_pct", Json::Null), ("knife_uses", Json::Null),
+            ("chapter_zone", Json::Null), ("chapter", Json::Null)];
+        v.extend_from_slice(c);
+        sample(&v)
+    };
+    let hold = |c: &[(&str, Json)]| (req(c), req(c));
+    let (before, after) = match scene {
+        "grace" | "leon" => hold(&[]),
+        "caution" => hold(&[("current_hp", n(500)), ("health_state", s("Caution"))]),
+        "danger" => hold(&[("current_hp", n(200)), ("health_state", s("Danger"))]),
+        "empty-mag" => hold(&[("weapon_ammo", n(0))]),
+        "reload" => (req(&[("weapon_ammo", n(0))]), req(&[])),
+        "damage" => (req(&[]), req(&[("current_hp", n(820))])),
+        "heal" => (req(&[("current_hp", n(500)), ("health_state", s("Caution"))]), req(&[])),
+        "death" => (req(&[("current_hp", n(100)), ("health_state", s("Danger"))]),
+                    req(&[("current_hp", n(0)), ("health_state", s("Danger"))])),
+        _ => return None,
+    };
+    let start = Instant::now();
+    let now = start + std::time::Duration::from_secs_f32(at);
+    let mut tr = Tracker::default();
+    tr.update(before, start);
+    tr.update(after, start);
+    tr.touch(now);
+    Some(render(&tr, now, at))
+}
 
 /// The 2005 game's looks (no quick-select, a knife that never breaks, Ashley on Space).
 pub const SCENES_2005: [&str; 14] = ["village", "castle", "island", "merchant", "ada", "caution", "danger", "low-ammo",
@@ -478,6 +537,23 @@ mod tests {
         assert!(at(&on, "H")[0] > at(&preview("mercs-docks", 1.2).unwrap(), "H")[0] + 30, "the board burns");
         let burst = (0..12).map(|i| at(&preview("mercs-mayhem", i as f32 * 0.07).unwrap(), "U")[2]).max().unwrap();
         assert!(burst > 170, "the burst as it starts");
+    }
+
+    #[test]
+    fn requiem() {
+        for scene in SCENES_RE9 {
+            assert_eq!(preview_re9(scene, 0.3).unwrap().len(), spots().len(), "{}", scene);
+        }
+        let grace = preview_re9("grace", 1.0).unwrap();
+        let [r, g, b] = at(&grace, "H");
+        assert!(b > r + 10 && g > r, "Grace's blue-teal {:?}", [r, g, b]);
+        assert_eq!(at(&grace, "Esc"), who_colour(Who::Grace));
+        let [r, g, b] = at(&preview_re9("leon", 1.0).unwrap(), "H");
+        assert!(r > b, "Leon's amber {:?}", [r, g, b]);
+        assert_ne!(at(&grace, "1"), AMBER, "no quick-select");
+        assert_eq!(at(&preview_re9("reload", 0.0).unwrap(), "R"), [0, 255, 80]);
+        let dead = at(&preview_re9("death", 0.5).unwrap(), "G");
+        assert!(dead[0] > dead[1] + 20);
     }
 
     #[test]

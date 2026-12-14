@@ -56,6 +56,8 @@ pub enum Who {
     Krauser,
     Hunk,
     Wesker,
+    /// Resident Evil Requiem's
+    Grace,
     Other,
 }
 
@@ -69,6 +71,7 @@ impl Who {
             "krauser" => Who::Krauser,
             "hunk" => Who::Hunk,
             "wesker" => Who::Wesker,
+            "grace" => Who::Grace,
             _ => Who::Other,
         }
     }
@@ -137,6 +140,8 @@ pub struct Snapshot {
     pub mayhem: Option<f32>,
     pub mayhem_on: bool,
     pub mayhem_stock: Option<i64>,
+    /// Resident Evil Requiem (its script says "game": "re9")
+    pub requiem: bool,
 }
 
 fn int(j: &Json, k: &str) -> Option<i64> {
@@ -176,7 +181,11 @@ impl Snapshot {
             mayhem: j.get("merc_mayhem").and_then(|v| match v { Json::Num(n) => Some((*n as f32).clamp(0.0, 1.0)), _ => None }),
             mayhem_on: flag(j, "merc_mayhem_on"),
             mayhem_stock: int(j, "merc_mayhem_stock"),
+            requiem: j.get("game").and_then(|v| v.str()) == Some("re9"),
         };
+        if s.requiem && j.get("character").and_then(|v| v.str()).is_none() {
+            s.who = Who::Other; // Requiem's script couldn't tell who's playing
+        }
         s.health = j.get("health_state").and_then(|v| v.str()).and_then(Health::from).unwrap_or(Health::of(s.hp, s.max_hp));
         if let Some(Json::Arr(slots)) = j.get("quick_slots") {
             let mut q = [false; 8];
@@ -307,17 +316,73 @@ impl Tracker {
 
 // ---- the game folder and the file ----
 
-/// The game folder: the one set in Settings, else the first Steam library that has it.
-pub fn game_dir(chosen: &str) -> Option<PathBuf> {
-    let chosen = chosen.trim();
-    if !chosen.is_empty() {
-        return Some(PathBuf::from(chosen));
+/// A game KludgeKit lights through a REFramework script of its own.
+pub struct RefGame {
+    pub name: &'static str,
+    /// the folder's name in a Steam library (any of these)
+    pub dirs: &'static [&'static str],
+    pub exe: &'static str,
+    /// what the script writes in reframework/data
+    pub file_name: &'static str,
+    pub script: &'static str,
+    pub script_name: &'static str,
+}
+
+pub const RE4_REMAKE: RefGame = RefGame {
+    name: "Resident Evil 4",
+    dirs: &[GAME_DIR],
+    exe: "re4.exe",
+    file_name: FILE_NAME,
+    script: SCRIPT,
+    script_name: SCRIPT_NAME,
+};
+
+pub const RE9: RefGame = RefGame {
+    name: "Resident Evil Requiem",
+    dirs: &["RESIDENT EVIL REQUIEM BIOHAZARD REQUIEM", "Resident Evil Requiem"],
+    exe: "re9.exe",
+    file_name: "kludgekit_re9.json",
+    script: include_str!("../../extras/reframework/autorun/kludgekit_re9.lua"),
+    script_name: "kludgekit_re9.lua",
+};
+
+impl RefGame {
+    /// The game folder: the one set in Settings, else the first Steam library that has it.
+    pub fn game_dir(&self, chosen: &str) -> Option<PathBuf> {
+        let chosen = chosen.trim();
+        if !chosen.is_empty() {
+            return Some(PathBuf::from(chosen));
+        }
+        crate::gsi::steam_libraries().into_iter()
+            .flat_map(|l| self.dirs.iter().map(move |d| l.join("steamapps/common").join(d)))
+            .find(|p| p.is_dir())
     }
-    crate::gsi::steam_libraries().into_iter().map(|l| l.join("steamapps/common").join(GAME_DIR)).find(|p| p.is_dir())
+
+    pub fn state_file(&self, game: &Path) -> PathBuf {
+        game.join("reframework/data").join(self.file_name)
+    }
+
+    /// Copies the script into `<game>/reframework/autorun/`.
+    pub fn install_script(&self, game: &Path) -> Result<Install, String> {
+        if !game.join(self.exe).exists() && !game.join("reframework").is_dir() {
+            return Err(format!("{} doesn't look like the game's folder (no {})", game.display(), self.exe));
+        }
+        let dir = game.join("reframework/autorun");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+        std::fs::create_dir_all(game.join("reframework/data")).map_err(|e| format!("{}: {}", game.display(), e))?;
+        let path = dir.join(self.script_name);
+        std::fs::write(&path, self.script).map_err(|e| format!("{}: {}", path.display(), e))?;
+        Ok(if game.join("dinput8.dll").exists() { Install::Done(path) } else { Install::NeedsReframework(path) })
+    }
+}
+
+/// The remake's folder (see `RefGame::game_dir`).
+pub fn game_dir(chosen: &str) -> Option<PathBuf> {
+    RE4_REMAKE.game_dir(chosen)
 }
 
 pub fn state_file(game: &Path) -> PathBuf {
-    game.join("reframework/data").join(FILE_NAME)
+    RE4_REMAKE.state_file(game)
 }
 
 /// The file's state, if it was written in the last `STALE`.
@@ -338,17 +403,9 @@ pub enum Install {
     NeedsReframework(PathBuf),
 }
 
-/// Copies the script into `<game>/reframework/autorun/`.
+/// Copies the remake's script into `<game>/reframework/autorun/`.
 pub fn install_script(game: &Path) -> Result<Install, String> {
-    if !game.join("re4.exe").exists() && !game.join("reframework").is_dir() {
-        return Err(format!("{} doesn't look like the game's folder (no re4.exe)", game.display()));
-    }
-    let dir = game.join("reframework/autorun");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
-    std::fs::create_dir_all(game.join("reframework/data")).map_err(|e| format!("{}: {}", game.display(), e))?;
-    let path = dir.join(SCRIPT_NAME);
-    std::fs::write(&path, SCRIPT).map_err(|e| format!("{}: {}", path.display(), e))?;
-    Ok(if game.join("dinput8.dll").exists() { Install::Done(path) } else { Install::NeedsReframework(path) })
+    RE4_REMAKE.install_script(game)
 }
 
 /// A state for tests, previews and the Settings test buttons: `EXAMPLE` with fields replaced.
@@ -447,6 +504,18 @@ mod tests {
         std::fs::write(&file, EXAMPLE).unwrap();
         assert_eq!(read_fresh(&file).unwrap().hp, 1000);
         assert_eq!(game_dir(" /x/y "), Some(PathBuf::from("/x/y")));
+        // Requiem: its own exe, script and file
+        let req = dir.join("req");
+        std::fs::create_dir_all(&req).unwrap();
+        assert!(RE9.install_script(&req).is_err(), "no re9.exe");
+        std::fs::write(req.join("re9.exe"), "").unwrap();
+        let Ok(Install::NeedsReframework(p)) = RE9.install_script(&req) else { panic!() };
+        assert!(p.ends_with("reframework/autorun/kludgekit_re9.lua") && std::fs::read_to_string(p).unwrap() == RE9.script);
+        std::fs::write(RE9.state_file(&req), r#"{"game":"re9","in_game":true,"current_hp":700,"max_hp":1000,"character":"Grace"}"#).unwrap();
+        let r = read_fresh(&RE9.state_file(&req)).unwrap();
+        assert_eq!((r.requiem, r.who, r.hp), (true, Who::Grace, 700));
+        let unknown = Snapshot::from_json(&crate::json::parse(r#"{"game":"re9","current_hp":7,"max_hp":10}"#).unwrap()).unwrap();
+        assert_eq!(unknown.who, Who::Other);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -441,10 +441,49 @@ area's colours take a crimson tint and Esc and Backspace show her red. The remak
 who's playing from whose key-item inventory is live (as the RE4R Archipelago client does); the
 2005 game says it itself.
 
-Settings shows the live readout (who, HP, ammo, knife, zone and chapter) and a test button for
-each of the 13 looks; `kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`,
-`castle`, `island`, `merchant`, `ada`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`,
-`parry`, `death`). The 2005 game (above) uses the same board.
+**The Mercenaries:** the script finds the mode's controller and reads the stage (village,
+castle, island, docks) and who you're playing (as the RE4R Archipelago client does). The docks
+are sea-teal, and Esc and Backspace show your character (Leon blue, Luis brown, Krauser olive,
+HUNK grey, Ada red, Wesker gold). The clock drains along the bottom row (green, amber below
+half, red pulsing below a fifth and in the last 30 seconds), Caps glows gold with the combo, a
+gold ring spreads at every tenth of a combo, and a green wash rises on a time bonus. **Mayhem
+Mode:** its gauge fills the number row in your character's colour (pulsing gold once full),
+stocked gauges light - and =; switched on, the board burns in your colour round a white-hot
+gauge draining away, starting with a burst from the middle. The clock, combo, kills and Mayhem
+reads are best guesses at the game's names: the first time the mode runs, the script writes the
+controller's real field and method names (with their numbers) to
+`reframework/data/kludgekit_re4r_mercenaries.txt`; send that file and the guesses can be put
+right.
+
+Settings shows the live readout (who, HP, ammo, knife, zone, chapter, and in the Mercenaries the
+clock, combo, kills and Mayhem) and a test button for each of the 19 looks;
+`kludgekit re4r preview SCENE [SECONDS]` prints a frame (`village`, `castle`, `island`,
+`merchant`, `ada`, `caution`, `danger`, `empty-mag`, `knife-broken`, `damage`, `heal`, `parry`,
+`death`, `mercs-docks`, `mercs-last-seconds`, `mercs-time-bonus`, `mercs-combo`,
+`mercs-mayhem-ready`, `mercs-mayhem`). The 2005 game (above) uses the same board.
+
+## Resident Evil Requiem
+
+Requiem works the same way as the RE4 remake: a REFramework script KludgeKit ships
+(`extras/reframework/autorun/kludgekit_re9.lua`) writes the player's state to
+`reframework/data/kludgekit_re9.json`, and the helper reads it. The game has no anti-cheat.
+
+1. Put REFramework's `dinput8.dll` in the game folder (`re9.exe`'s), and on Proton add the Steam
+   launch option `WINEDLLOVERRIDES="dinput8.dll=n,b" %command%`.
+2. **Settings → Game data → Resident Evil Requiem → Install Lua script** (or
+   `kludgekit re9 install [FOLDER]`).
+3. Play; the board goes back to your profile three seconds after the file stops changing.
+
+The board: Grace's cold blue-teal, breathing faster as her health drops, or Leon's warm
+amber-steel; WASD white; R crimson on an empty magazine, amber when low, green after a reload;
+the health border, a crimson flash when hit, a green wash when you heal and the crimson fade
+when you die; cutscenes, menus, scene changes and the pause dim it. The script reads health and
+death, the loaded magazine, the pause, scene changes and cutscenes through names other Requiem
+tools use. Who's playing is a guess (the player's character id or object name) until it's seen
+working: REFramework's menu shows what the script found, and
+`reframework/data/kludgekit_re9_fields.txt` lists the player's real names to put it right.
+`kludgekit re9 preview SCENE [SECONDS]` prints a frame (`grace`, `leon`, `caution`, `danger`,
+`empty-mag`, `reload`, `damage`, `heal`, `death`).
 
 ## Game lighting
 

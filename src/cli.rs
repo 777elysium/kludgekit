@@ -384,6 +384,39 @@ pub fn run(words: &[String], flags: &std::collections::HashMap<String, String>, 
             println!("KludgeKit {} (commit {})", env!("CARGO_PKG_VERSION"), env!("KLUDGEKIT_COMMIT"));
             0
         }
+        "re9" => match words.get(1).map(|s| s.as_str()) {
+            Some("preview") => {
+                let scene = words.get(2).map(|s| s.as_str()).unwrap_or("grace");
+                let at: f32 = words.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                match crate::profiles::re4r::preview_re9(scene, at) {
+                    Some(layer) => {
+                        for k in protocol::layout() {
+                            if let Some((_, c, _)) = layer.iter().find(|(l, _, _)| *l == k.led) {
+                                println!("{} {}", k.id, store::color_hex(*c));
+                            }
+                        }
+                        0
+                    }
+                    None => fail(format!("no scene \"{}\"; try: {}", scene, crate::profiles::re4r::SCENES_RE9.join(", "))),
+                }
+            }
+            Some("install") => {
+                let game = &crate::gsi::re4r::RE9;
+                let chosen = words.get(2).cloned().unwrap_or_else(|| store::Store::load().settings.re9_dir);
+                let Some(dir) = game.game_dir(&chosen) else {
+                    return fail("couldn't find Resident Evil Requiem in your Steam libraries; give its folder: kludgekit re9 install FOLDER".to_string());
+                };
+                match game.install_script(&dir) {
+                    Ok(crate::gsi::re4r::Install::Done(p)) => { println!("Installed {}", p.display()); 0 }
+                    Ok(crate::gsi::re4r::Install::NeedsReframework(p)) => {
+                        println!("Installed {}, but REFramework isn't in the game folder yet: put its dinput8.dll there, and on Proton add the launch option WINEDLLOVERRIDES=\"dinput8.dll=n,b\" %command%", p.display());
+                        0
+                    }
+                    Err(e) => fail(e),
+                }
+            }
+            _ => fail("usage: kludgekit re9 preview SCENE [SECONDS] | kludgekit re9 install [FOLDER]".to_string()),
+        },
         "re4r" => match words.get(1).map(|s| s.as_str()) {
             Some("preview") => {
                 let scene = words.get(2).map(|s| s.as_str()).unwrap_or("village");
