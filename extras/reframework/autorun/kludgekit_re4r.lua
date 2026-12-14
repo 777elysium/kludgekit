@@ -17,6 +17,8 @@
 --   ammo        chainsaw.PlayerManager:get_CurrentPlayer():get_InventoryController()
 --               -> getEquippedWeapon():get_CurrentAmmoCount()
 --   knife       chainsaw.Item:reduceDurability(System.Int32) (hooked: the item last worn down)
+--               -> its _CurrentDurability; a knife use is counted only when that really drops
+--               (the method is also called with nothing to take, and for other items)
 --               -> _CurrentDurability / get__ItemDefine()._DefaultDurabilityMax
 --   chapter     chainsaw.CampaignManager:get_CurrentChapter() (21100 = chapter 1 ... 25400 = 16)
 --   cutscene    chainsaw.GuiManager:get_IsPlayingEvent()
@@ -36,7 +38,7 @@ local HEARTBEAT = 1.0                              -- s: rewrite even when nothi
 
 local state = {
     enabled = true, last_write = 0, last_json = nil, writes = 0, error = nil,
-    knife = nil, knife_uses = 0, in_shop = false, in_typewriter = false,
+    knife = nil, knife_addr = nil, knife_last = nil, knife_uses = 0, in_shop = false, in_typewriter = false,
     max_seen = {}, found = {},
 }
 
@@ -117,12 +119,19 @@ local function hook(type_name, method_name, pre)
     state.found["hook " .. type_name] = method_name
 end
 
--- Every knife slash, parry or stealth kill wears the knife: that item is the one to watch.
+-- Every knife slash, parry or stealth kill wears the knife: the item that loses durability is
+-- the one to watch. Calls that take nothing are ignored here, and uses are counted where the
+-- durability is read (only a real drop counts).
 hook("chainsaw.Item", "reduceDurability(System.Int32)", function(args)
+    local amount = sdk.to_int64(args[3]) & 0xFFFFFFFF
+    if amount <= 0 or amount >= 0x80000000 then return end
     local item = sdk.to_managed_object(args[2])
-    if item ~= nil then
-        state.knife = item
-        state.knife_uses = state.knife_uses + 1
+    if item == nil then return end
+    -- the same knife comes back as a new wrapper each call: compare where it lives
+    local ok, addr = pcall(item.get_address, item)
+    if not ok then addr = nil end
+    if addr == nil or addr ~= state.knife_addr then
+        state.knife, state.knife_addr, state.knife_last = item, addr, nil
     end
 end)
 
@@ -280,6 +289,10 @@ local function read_state()
 
     if state.knife then
         local cur = tonumber(field(state.knife, "_CurrentDurability"))
+        if cur and state.knife_last and cur < state.knife_last then
+            state.knife_uses = state.knife_uses + 1
+        end
+        if cur then state.knife_last = cur end
         local def = call(state.knife, "get__ItemDefine")
         local top = tonumber(field(def, "_DefaultDurabilityMax"))
         if cur and top and top > 0 then
