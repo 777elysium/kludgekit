@@ -249,52 +249,136 @@ local function number_of(obj, names)
     return nil, nil
 end
 
--- Once: the controller's fields and methods, with the numbers they hold now.
+-- Every field and method name of a type and its parents (the Mercenaries' controller keeps its
+-- numbers in base classes), cached per type.
+local names_cache = {}
+local function all_names(obj)
+    local ok, td = pcall(function() return obj:get_type_definition() end)
+    if not ok or td == nil then return { fields = {}, methods = {}, types = {} } end
+    local key = td:get_full_name()
+    if names_cache[key] then return names_cache[key] end
+    local out = { fields = {}, methods = {}, types = {} }
+    local t = td
+    for _ = 1, 12 do
+        if t == nil then break end
+        local tn = t:get_full_name()
+        if tn == "System.Object" or tn == "via.Component" or tn == "via.Behavior" then break end
+        out.types[#out.types + 1] = tn
+        local okf, fs = pcall(t.get_fields, t)
+        for _, f in ipairs(okf and fs or {}) do
+            local okn, n = pcall(f.get_name, f)
+            if okn and not f:is_static() then out.fields[#out.fields + 1] = { name = n, f = f } end
+        end
+        local okm, ms = pcall(t.get_methods, t)
+        for _, m in ipairs(okm and ms or {}) do
+            local okn, n = pcall(m.get_name, m)
+            if okn then out.methods[#out.methods + 1] = { name = n, m = m } end
+        end
+        local okp, parent = pcall(t.get_parent_type, t)
+        t = okp and parent or nil
+    end
+    names_cache[key] = out
+    return out
+end
+
+-- A number (or a number kept in a small wrapper object) a field holds now.
+local function number_in(v)
+    if type(v) == "number" then return v end
+    if type(v) == "boolean" then return nil end
+    if v ~= nil and type(v) == "userdata" then
+        local inner = call(v, "get_Value") or call(v, "get_Value()") or field(v, "_Value") or field(v, "Value")
+        if type(inner) == "number" then return inner end
+    end
+    return nil
+end
+
+-- The first field whose name (lower case, without _ < > k__BackingField) matches one of `words`
+-- and holds a number (or a boolean, when `want_bool`); the found name is remembered per label.
+local field_pick = {}
+local function discover(label, obj, words, want_bool, avoid)
+    if obj == nil then return nil end
+    local names = all_names(obj)
+    local cached = field_pick[label]
+    if cached ~= nil and cached ~= false then
+        local okv, v = pcall(cached.f.get_data, cached.f, obj)
+        if okv then
+            if want_bool then if type(v) == "boolean" then return v end else local n = number_in(v); if n then return n end end
+        end
+    end
+    for _, fd in ipairs(names.fields) do
+        local plain = fd.name:lower():gsub("k__backingfield", ""):gsub("[_<>]", "")
+        local hit = false
+        for _, w in ipairs(words) do if plain:find(w, 1, true) then hit = true break end end
+        for _, w in ipairs(avoid or {}) do if plain:find(w, 1, true) then hit = false end end
+        if hit then
+            local okv, v = pcall(fd.f.get_data, fd.f, obj)
+            local good = okv and (want_bool and type(v) == "boolean" or (not want_bool and number_in(v) ~= nil))
+            if good then
+                field_pick[label] = fd
+                state.found[label] = fd.name
+                if want_bool then return v end
+                return number_in(v)
+            end
+        end
+    end
+    state.found[label] = false
+    return nil
+end
+
+-- Mayhem Mode is "Bullet Rush" inside the game: the manager raises _OnBulletRushStart and
+-- _OnBulletRushEnd. Its methods with those words are hooked, so Mayhem is known as it starts
+-- and ends whatever its gauge is called.
+local rush = { on = false, hooked = false, bonus_at = -10 }
+local function hook_mercenaries_manager()
+    if rush.hooked then return end
+    local mgr = singleton("chainsaw.MercenariesManager")
+    if mgr == nil then return end
+    rush.hooked = true
+    local hooked = {}
+    for _, md in ipairs(all_names(mgr).methods) do
+        local n = md.name:lower()
+        local kind = nil
+        if n:find("bulletrush", 1, true) and not n:find("request", 1, true) and not n:find("check", 1, true) then
+            if n:find("start", 1, true) or n:find("begin", 1, true) then kind = "start"
+            elseif n:find("end", 1, true) or n:find("finish", 1, true) then kind = "end" end
+        elseif n:find("timebonus", 1, true) and (n:find("get", 1, true) or n:find("add", 1, true)) then
+            kind = "bonus"
+        end
+        if kind and not hooked[md.name] then
+            hooked[md.name] = true
+            pcall(sdk.hook, md.m, function()
+                if kind == "start" then rush.on = true
+                elseif kind == "end" then rush.on = false
+                else rush.bonus_at = os.clock() end
+                return sdk.PreHookResult.CALL_ORIGINAL
+            end, function(r) return r end)
+            state.found["hook " .. kind] = md.name
+        end
+    end
+end
+
+-- Once a run: everything the controller, the manager and the player context hold, for filling in.
 local function dump_merc(controller)
     if merc.dumped then return end
     merc.dumped = true
-    local ok, td = pcall(controller.get_type_definition, controller)
-    if not ok or td == nil then return end
-    local lines = { "KludgeKit: chainsaw.MercenariesModeController, " .. os.date() }
-    local okf, fields = pcall(td.get_fields, td)
-    if okf and type(fields) == "table" then
-        for _, f in ipairs(fields) do
-            local name = f:get_name()
-            local okv, v = pcall(f.get_data, f, controller)
-            local shown = okv and (type(v) == "number" or type(v) == "boolean") and tostring(v) or ""
-            local okn, tn = pcall(function() return f:get_type():get_full_name() end)
-            lines[#lines + 1] = "field " .. name .. " : " .. (okn and tn or "?") .. (shown ~= "" and (" = " .. shown) or "")
-        end
-    end
-    local okm, methods = pcall(td.get_methods, td)
-    if okm and type(methods) == "table" then
-        for _, m in ipairs(methods) do
-            local name = m:get_name()
-            if name:find("^get_") or name:find("^is") or name:find("Time") or name:find("Combo") or name:find("Kill")
-                or name:find("Score") or name:find("Mayhem") then
-                lines[#lines + 1] = "method " .. name
-            end
-        end
-    end
-    -- Mayhem Mode may be kept elsewhere: the manager's and the player context's names that say so
-    for _, who in ipairs({ { "chainsaw.MercenariesManager", singleton("chainsaw.MercenariesManager") },
+    local lines = { "KludgeKit: The Mercenaries, " .. os.date() }
+    for _, who in ipairs({ { "controller", controller }, { "chainsaw.MercenariesManager", singleton("chainsaw.MercenariesManager") },
                            { "player context", player_context() } }) do
         local obj = who[2]
-        local okd, d = pcall(function() return obj:get_type_definition() end)
-        if okd and d then
-            lines[#lines + 1] = "-- " .. who[1] .. " (" .. tostring(d:get_full_name()) .. ")"
-            local okf2, fs = pcall(d.get_fields, d)
-            for _, f in ipairs(okf2 and fs or {}) do
-                local name = f:get_name()
-                if who[1] == "chainsaw.MercenariesManager" or name:find("Mayhem") then
-                    local okv, v = pcall(f.get_data, f, obj)
-                    local shown = okv and (type(v) == "number" or type(v) == "boolean") and (" = " .. tostring(v)) or ""
-                    lines[#lines + 1] = "field " .. name .. shown
+        if obj ~= nil then
+            local names = all_names(obj)
+            lines[#lines + 1] = "-- " .. who[1] .. ": " .. table.concat(names.types, " < ")
+            for _, fd in ipairs(names.fields) do
+                local okv, v = pcall(fd.f.get_data, fd.f, obj)
+                local shown = ""
+                if okv then
+                    if type(v) == "number" or type(v) == "boolean" then shown = " = " .. tostring(v)
+                    else local n = number_in(v); if n then shown = " = " .. tostring(n) .. " (wrapped)" end end
                 end
+                if who[1] ~= "player context" or shown ~= "" then lines[#lines + 1] = "field " .. fd.name .. shown end
             end
-            local okm2, ms = pcall(d.get_methods, d)
-            for _, m in ipairs(okm2 and ms or {}) do
-                if m:get_name():find("Mayhem") then lines[#lines + 1] = "method " .. m:get_name() end
+            if who[1] ~= "player context" then
+                for _, md in ipairs(names.methods) do lines[#lines + 1] = "method " .. md.name end
             end
         end
     end
@@ -309,65 +393,37 @@ local function read_mercenaries(out)
     local c = merc_controller()
     if c == nil then return end
     out.mode = "Mercenaries"
+    hook_mercenaries_manager()
     local stage = tonumber(call(c, "get_StageKind")) or tonumber(field(c, "_StageKind"))
     out.chapter_zone = MERC_STAGES[stage] or out.chapter_zone
     local who = tonumber(field(c, "_PlayerCharacterKind"))
     out.character = MERC_PEOPLE[who] or out.character
     out.chapter = nil
-    local time, tname = number_of(c, { "get_RemainingTime", "get_RemainTime", "get_LeftTime", "get_TimeLimit",
-        "get_Timer", "_RemainingTime", "_RemainTime", "_LeftTime", "_Timer", "_Time" })
-    if time then
-        out.merc_time_left = math.floor(time * 10 + 0.5) / 10
-        state.found.merc_time = tname
-    else
-        state.found.merc_time = false
-    end
-    local combo, cname = number_of(c, { "get_Combo", "get_ComboCount", "get_CurrentCombo", "_Combo", "_ComboCount",
-        "_CurrentCombo" })
-    if combo then
-        out.merc_combo = math.floor(combo)
-        state.found.merc_combo = cname
-    else
-        state.found.merc_combo = false
-    end
-    -- Mayhem Mode: the gauge (as a share of a full one), whether it's on, and full gauges stocked
-    local gauge, gname = number_of(c, { "get_MayhemGauge", "get_MayhemGaugeRate", "get_MayhemPoint", "get_MayhemValue",
-        "_MayhemGauge", "_MayhemGaugeRate", "_MayhemPoint", "_MayhemValue", "_MayhemModeGauge" })
+    local mgr = singleton("chainsaw.MercenariesManager")
+    -- the clock, the combo, the kills: by name, in the controller then the manager
+    local time = discover("merc_time", c, { "remaintime", "remainingtime", "lefttime", "timelimit", "timer", "time" },
+        false, { "bonus", "rush", "elapsed", "total", "play", "interval", "rate", "speed" })
+    out.merc_time_left = time and math.floor(time * 10 + 0.5) / 10 or nil
+    local combo = discover("merc_combo", c, { "combo" }, false, { "max", "best", "timer", "time" })
+        or discover("merc_combo_mgr", mgr, { "combo" }, false, { "max", "best", "timer", "time" })
+    out.merc_combo = combo and math.floor(combo) or nil
+    local kills = discover("merc_kills", c, { "killcount", "kill" }, false, { "bonus" })
+    out.merc_kills = kills and math.floor(kills) or nil
+    -- Mayhem (Bullet Rush): its gauge, a stock, and whether it's on (the hooks, else a flag)
+    local gauge = discover("mayhem_gauge", c, { "bulletrushgauge", "bulletrushpoint", "bulletrushrate", "bulletrushvalue", "mayhem" },
+        false, { "max", "stock", "time" })
+        or discover("mayhem_gauge_mgr", mgr, { "bulletrushgauge", "bulletrushpoint", "bulletrushrate", "bulletrushvalue" },
+        false, { "max", "stock", "time" })
     if gauge then
-        local top = number_of(c, { "get_MayhemGaugeMax", "get_MayhemPointMax", "_MayhemGaugeMax", "_MayhemPointMax",
-            "_MayhemMax" })
+        local top = discover("mayhem_max", c, { "bulletrushgaugemax", "bulletrushpointmax", "bulletrushmax" }, false)
         if top and top > 0 then gauge = gauge / top elseif gauge > 1 then gauge = gauge / 100 end
         out.merc_mayhem = math.max(0, math.min(1, math.floor(gauge * 100 + 0.5) / 100))
-        state.found.mayhem_gauge = gname
-    else
-        state.found.mayhem_gauge = false
     end
-    local on = nil
-    for _, n in ipairs({ "get_IsMayhem", "get_IsMayhemMode", "isMayhemMode", "_IsMayhem", "_IsMayhemMode", "_MayhemMode" }) do
-        local v
-        if n:sub(1, 1) == "_" then v = field(c, n) else v = call(c, n) end
-        if type(v) == "boolean" then
-            on = v
-            state.found.mayhem_on = n
-            break
-        end
-    end
-    if on == nil then state.found.mayhem_on = false end
-    out.merc_mayhem_on = on
-    local stock, sname = number_of(c, { "get_MayhemStock", "get_MayhemStockCount", "_MayhemStock", "_MayhemStockCount" })
-    if stock then
-        out.merc_mayhem_stock = math.floor(stock)
-        state.found.mayhem_stock = sname
-    else
-        state.found.mayhem_stock = false
-    end
-    local kills, kname = number_of(c, { "get_KillCount", "get_Kill", "_KillCount", "_Kill", "_Kills" })
-    if kills then
-        out.merc_kills = math.floor(kills)
-        state.found.merc_kills = kname
-    else
-        state.found.merc_kills = false
-    end
+    local stock = discover("mayhem_stock", c, { "bulletrushstock", "stock" }, false)
+    out.merc_mayhem_stock = stock and math.floor(stock) or nil
+    local flag = discover("mayhem_flag", c, { "isbulletrush", "bulletrush", "mayhem" }, true)
+    out.merc_mayhem_on = rush.on or flag == true
+    if os.clock() - rush.bonus_at < 0.5 then out.merc_time_bonus = true end
     pcall(dump_merc, c)
 end
 

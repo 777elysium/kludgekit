@@ -140,6 +140,8 @@ pub struct Snapshot {
     pub mayhem: Option<f32>,
     pub mayhem_on: bool,
     pub mayhem_stock: Option<i64>,
+    /// the script saw a time bonus picked up (just now)
+    pub time_bonus: bool,
     /// Resident Evil Requiem (its script says "game": "re9")
     pub requiem: bool,
 }
@@ -181,6 +183,7 @@ impl Snapshot {
             mayhem: j.get("merc_mayhem").and_then(|v| match v { Json::Num(n) => Some((*n as f32).clamp(0.0, 1.0)), _ => None }),
             mayhem_on: flag(j, "merc_mayhem_on"),
             mayhem_stock: int(j, "merc_mayhem_stock"),
+            time_bonus: flag(j, "merc_time_bonus"),
             requiem: j.get("game").and_then(|v| v.str()) == Some("re9"),
         };
         if s.requiem && j.get("character").and_then(|v| v.str()).is_none() {
@@ -248,7 +251,7 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
         out.push(Event::ParryOrMelee);
     }
     if prev.mercenaries && cur.mercenaries {
-        if matches!((prev.merc_time, cur.merc_time), (Some(a), Some(b)) if b > a + 4.0) {
+        if matches!((prev.merc_time, cur.merc_time), (Some(a), Some(b)) if b > a + 4.0) || (cur.time_bonus && !prev.time_bonus) {
             out.push(Event::TimeBonus);
         }
         if matches!((prev.merc_combo, cur.merc_combo), (Some(a), Some(b)) if b >= 10 && b / 10 > a / 10) {

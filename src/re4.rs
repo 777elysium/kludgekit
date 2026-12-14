@@ -234,6 +234,7 @@ impl State {
             mayhem: None,
             mayhem_on: false,
             mayhem_stock: None,
+            time_bonus: false,
             requiem: false,
         }
     }
