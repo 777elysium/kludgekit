@@ -2389,7 +2389,7 @@ impl App {
                         "knife-broken" => ("Knife broken", 3.0),
                         "damage" => ("Damage", 1.5),
                         "heal" => ("Heal", 2.0),
-                        "parry" => ("Parry", 1.5),
+                        "parry" => ("Knife use", 1.5),
                         _ => ("Death", 4.0),
                     };
                     if ui.small_button(label).clicked() {

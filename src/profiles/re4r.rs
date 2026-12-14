@@ -15,7 +15,8 @@
 //! `crate::re4` (the 2005 game).
 //! 3. Events over (x, y, t): the health border (a faint green edge when Fine, amber on Caution, a
 //!    slow pulsing crimson bleed in Danger); a sharp crimson edge flash when hit; a green-herb
-//!    wash rising when you heal; white-gold sparks from the space bar on a parry or knife hit; a
+//!    wash rising when you heal; a quick steel slash cutting across the board when the knife takes
+//!    wear (a parry, a slash that lands or a stealth kill: the game doesn't say which); a
 //!    slow crimson fade when Leon dies.
 
 use super::{mix, scale, spots, Spot};
@@ -155,11 +156,19 @@ pub fn render(tr: &Tracker, now: Instant, t: f32) -> Vec<Entry> {
             c = mix(c, HERB, rising(k, age, 0.9, 0.25) * (1.0 - age / 1.2));
         }
         if let Some(age) = parry {
-            // sparks off the blade, flying out from the space bar
-            let d = ((k.x - 0.45).powi(2) + ((k.y - 0.95) * 0.5).powi(2)).sqrt();
-            let ring = (-((d - age / 0.5 * 0.6) / 0.06).powi(2)).exp();
-            let spark = if noise(k.led, (t * 30.0) as u32) > 0.5 { 1.0 } else { 0.55 };
-            c = mix(c, [255, 240, 190], ring * spark * (1.0 - age / 0.5));
+            // a knife slash: a thin steel-white edge cutting diagonally across the board in a
+            // quarter of a second, leaving a faint cold trail; Space (the knife) flashes as it starts
+            let along = k.x - (1.0 - k.y) * 0.35; // a slanted cut, sweeping from left to right
+            let front = -0.4 + age / 0.25 * 1.8;
+            let d = along - front;
+            let edge_line = (-(d / 0.05).powi(2)).exp();
+            let trail = if d < 0.0 { (1.0 + d / 0.5).max(0.0) * 0.35 } else { 0.0 };
+            let fade = (1.0 - age / 0.5).max(0.0);
+            c = mix(c, [170, 230, 255], trail * fade);
+            c = mix(c, [245, 250, 255], edge_line * fade);
+            if k.id == "Space" && age < 0.15 {
+                c = mix(c, [255, 255, 255], 1.0 - age / 0.15);
+            }
         }
         (k.led, c, 1.0)
     }).collect()
@@ -327,8 +336,11 @@ mod tests {
         assert!(hit[0] > 200 && at(&preview("damage", 0.03).unwrap(), "G")[0] < 120);
         let heal = at(&preview("heal", 0.2).unwrap(), "Space");
         assert!(heal[1] > 150, "{:?}", heal);
-        let spark = (0..10).map(|i| at(&preview("parry", i as f32 * 0.04).unwrap(), "V")[0]).max().unwrap();
-        assert!(spark > 150);
+        // the slash crosses the middle of the board, and Space flashes as it starts
+        let slash = (0..12).map(|i| at(&preview("parry", i as f32 * 0.03).unwrap(), "G")[2]).max().unwrap();
+        assert!(slash > 200, "the slash crosses G");
+        assert!(at(&preview("parry", 0.02).unwrap(), "Space").iter().all(|v| *v > 200));
+        assert!(at(&preview("parry", 0.6).unwrap(), "G")[2] < 100, "gone by 0.6 s");
         let dead = at(&preview("death", 0.5).unwrap(), "G");
         assert!(dead[0] > dead[1] + 20);
     }

@@ -432,8 +432,8 @@ The board, in three layers:
    crimson on an empty magazine or while reloading.
 3. **Events:** a health border round the unlit keys (faint green when Fine, amber on Caution, a
    slow pulsing crimson bleed in Danger); a sharp crimson edge flash when hit; a herb-green wash
-   rising when you heal; white-gold sparks from the space bar when the knife takes wear (a parry, a slash that lands or a
-   stealth kill; the game doesn't say which); a slow
+   rising when you heal; a quick steel slash cutting across the board when the knife takes wear (a
+   parry, a slash that lands or a stealth kill; the game doesn't say which); a slow
    crimson fade when Leon dies.
 
 Playing as **Ada** (Separate Ways, and in the 2005 game Separate Ways and Assignment Ada), the
