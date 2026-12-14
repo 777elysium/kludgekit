@@ -14,6 +14,10 @@
 //! - `hud: sneak [HIDDEN]` (`[CAUTION]`, `[DANGER]`, `[DETECTED]`) and `hud: sneak off`;
 //! - `compass: 4 actors (2 hostile), …` and `hud: enemy health …` / `hud: enemy health off`:
 //!   whether there's anything to target, for V;
+//! - `xp: level up sound; …` (a level earned), `xp meter: +25 XP (… in all): level 7, …` and
+//!   `xp: level up taken: level 8 …` (the level, for the readout);
+//! - `combat: <name> <id> killed, +10 XP` (no `by …`: the player's kill);
+//! - `combat: critical effect …` (a critical with an effect; plain criticals aren't logged);
 //! - `load: restored <save>: …` and `new game: …`: you're in the world. The
 //!   bars are only logged when they change, so without these the keys waited for the first
 //!   change (a sprint, or spending AP) before lighting.
@@ -154,6 +158,33 @@ pub fn apply(s: &mut Snapshot, line: &str) -> bool {
         s.enemy_in_sight = !line.trim_end().ends_with("hud: enemy health off");
         return true;
     }
+    if line.contains("xp: level up sound") {
+        s.level_ups = Some(s.level_ups.unwrap_or(0) + 1);
+        return true;
+    }
+    if let Some(i) = line.find("xp: level up taken: level ").map(|i| i + "xp: level up taken: level ".len())
+        .or_else(|| line.find("xp meter: +").and_then(|i| line[i..].find(": level ").map(|j| i + j + ": level ".len())))
+    {
+        let n: String = line[i..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(level) = n.parse::<i64>() {
+            s.level = Some(s.level.map_or(level, |l| l.max(level)));
+            return true;
+        }
+    }
+    // the message's "combat: " (after the module's "nvf_play::combat: ")
+    if let Some(i) = line.find(" combat: ").map(|i| i + 1) {
+        let rest = &line[i..];
+        let rest = rest.trim_end();
+        // the player's kill: "combat: Gecko 0x0010ABCD killed, +10 XP" (others' end "killed by …")
+        if (rest.contains(" killed, +") || rest.ends_with(" killed")) && !rest.contains(" killed by ") && !rest.contains("the player died") {
+            s.kills = Some(s.kills.unwrap_or(0) + 1);
+            return true;
+        }
+        if rest.starts_with("combat: critical effect ") {
+            s.crits = Some(s.crits.unwrap_or(0) + 1);
+            return true;
+        }
+    }
     if line.contains("interface colours: HUD ") {
         // logged whenever the HUD or Pip-Boy colour setting changes
         if let Some(c) = rgb_after(line, "interface colours: HUD ") {
@@ -242,7 +273,14 @@ fn follow(path: &Path, pid: i32, home: &Path) {
     let colour = std::fs::read_to_string(home.join("NVForever.ini")).map(|t| hud_colour(&t)).unwrap_or(AMBER);
     // NVForever only logs a bar when it changes, so both start full until it does
     // nothing to target until the compass says otherwise
-    let mut s = Snapshot { hud: HudColor::Custom(colour), hostiles: Some(0), ..Snapshot::default() };
+    let mut s = Snapshot {
+        hud: HudColor::Custom(colour),
+        hostiles: Some(0),
+        level_ups: Some(0),
+        kills: Some(0),
+        crits: Some(0),
+        ..Snapshot::default()
+    };
     let mut pos = 0u64;
     let mut partial = String::new();
     let mut seen = false;
@@ -351,6 +389,31 @@ mod tests {
         assert!(apply(&mut v, "2026  INFO nvf_play::hud_target: hud: enemy health off"));
         assert!(!v.vats_ready());
         assert!(!apply(&mut v, "2026  INFO nvf_play::compass: compass: 2 quest target(s) placed, 1 on the compass, 1 held at an end"));
+        // level-ups and kills, as the events see them
+        use crate::gsi::nvforever::{events, Event};
+        let mut a = Snapshot { level_ups: Some(0), kills: Some(0), crits: Some(0), ..fresh() };
+        a.hp = 100.0;
+        a.max_hp = 100.0;
+        let mut b = a.clone();
+        assert!(apply(&mut b, "2026  INFO nvf_play::xp_meter: xp meter: +25 XP (1450 in all): level 6, 98 % to 7"));
+        assert_eq!(b.level, Some(6));
+        assert_eq!(events(&a, &b), vec![], "the level read, not raised");
+        let mut c = b.clone();
+        assert!(apply(&mut c, "2026  INFO nvf_play::xp_meter: xp meter: +50 XP (1500 in all): level 6, 0 % to 7, next level earned"));
+        assert!(apply(&mut c, "2026  INFO nvf_play::xp_meter: xp: level up sound; the menu follows after 1.0 s of play once nothing holds it"));
+        assert_eq!(events(&b, &c), vec![Event::LevelUp]);
+        let mut d = c.clone();
+        assert!(apply(&mut d, "2026  INFO nvf_play::xp_meter: xp: level up taken: level 7 (cap 50)"));
+        assert_eq!((d.level, events(&c, &d)), (Some(7), vec![]), "taking it doesn't play it again");
+        let mut e = d.clone();
+        assert!(apply(&mut e, "2026  INFO nvf_play::combat: combat: Gecko 0x0010ABCD killed, +10 XP"));
+        assert_eq!(events(&d, &e), vec![Event::CritOrKill]);
+        let mut f = e.clone();
+        assert!(!apply(&mut f, "2026  INFO nvf_play::combat: combat: Gecko 0x0010ABCE killed by 0x0010FFFF, +10 XP"));
+        apply(&mut f, "2026  INFO nvf_play::combat: combat: the player died, killed by 0x0010ABCD");
+        assert_eq!(f.kills, Some(1), "others' kills and the player's death aren't the player's kills");
+        assert!(apply(&mut f, "2026  INFO nvf_play::combat: combat: critical effect CritBurn (0x0001) on Gecko 0x0010ABCF: 1 effect(s)"));
+        assert_eq!(events(&e, &f), vec![Event::CritOrKill]);
     }
 
     #[test]

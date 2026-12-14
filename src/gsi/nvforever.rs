@@ -113,6 +113,8 @@ pub struct Snapshot {
     /// hotkeys 1–8 assigned (None: not known, from the log)
     pub hotkeys: Option<[bool; 8]>,
     pub level: Option<i64>,
+    /// level-ups earned while watched (the log's "level up sound"; packets give `level`)
+    pub level_ups: Option<i64>,
     pub kills: Option<i64>,
     pub crits: Option<i64>,
     /// a packet's one-shot "crit"/"kill" flag
@@ -143,6 +145,7 @@ impl Default for Snapshot {
             melee: true,
             hotkeys: None,
             level: None,
+            level_ups: None,
             kills: None,
             crits: None,
             struck: false,
@@ -251,10 +254,12 @@ pub fn events(prev: &Snapshot, cur: &Snapshot) -> Vec<Event> {
     } else if cur.hp > prev.hp && !prev.dead {
         out.push(Event::Heal);
     }
-    if matches!((prev.level, cur.level), (Some(a), Some(b)) if b > a) {
+    let rose = |a: Option<i64>, b: Option<i64>| matches!((a, b), (Some(a), Some(b)) if b > a);
+    // a counted level-up when there's a count (the log), else a higher level (packets)
+    let levelled = if cur.level_ups.is_some() { rose(prev.level_ups, cur.level_ups) } else { rose(prev.level, cur.level) };
+    if levelled {
         out.push(Event::LevelUp);
     }
-    let rose = |a: Option<i64>, b: Option<i64>| matches!((a, b), (Some(a), Some(b)) if b > a);
     if rose(prev.kills, cur.kills) || rose(prev.crits, cur.crits) || cur.struck {
         out.push(Event::CritOrKill);
     }

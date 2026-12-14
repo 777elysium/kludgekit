@@ -353,9 +353,11 @@ pulses; without them it goes by AP alone. NVForever's earlier `"game": "nvforeve
 The log also gives the magazine (R strobes when it's empty or a shotgun is loading round by
 round), sneaking and how hidden you are, and whether there's anything to target: V only pulses
 with half your AP or more **and** a hostile on the compass or an enemy under the crosshair. The
-board lights as soon as a save is loaded or a new game starts. From the log alone the hotkey,
-level and kill effects stay off (the log doesn't note them), and the bars move in the game's own
-steps (37 pips, about 3%); they show full until the first change is logged.
+board lights as soon as a save is loaded or a new game starts. The level-up sweep plays when the
+game earns you a level (with its level-up sound), and the white flash on each of your kills and
+on criticals that carry an effect (the log doesn't note plain criticals). From the log alone the
+hotkeys stay off, and the bars move in the game's own steps (37 pips, about 3%); they show full
+until the first change is logged.
 
 **Settings → Game data → NVForever** shows what's being read (HP, AP, rads, V.A.T.S., stealth,
 magazine, level, and the source), has a test button for each look, and shows the packet
